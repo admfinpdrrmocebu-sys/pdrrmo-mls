@@ -292,51 +292,6 @@ function computeIsOfficerLate(
   return checkInDate.getTime() > scheduledStartLimit.getTime();
 }
 
-// Check Out unlocks 30 minutes before assigned shift end_time
-function computeCheckOutUnlockTime(
-  dutyDateStr?: string | null,
-  startTimeStr?: string | null,
-  endTimeStr?: string | null,
-  checkInIso?: string | null
-): Date | null {
-  if (!dutyDateStr || !endTimeStr) return null;
-  const dateParts = parseLocalDateParts(dutyDateStr);
-  const endParts = parseScheduleTimeParts(endTimeStr);
-  if (!dateParts || !endParts) return null;
-
-  const startParts = parseScheduleTimeParts(startTimeStr);
-  const startM = startParts ? startParts.hours * 60 + startParts.minutes : null;
-  const endM = endParts.hours * 60 + endParts.minutes;
-
-  let endDayOffset = 0;
-  if (startM !== null && endM <= startM) {
-    // Overnight shift spanning midnight: ends on day + 1 unless check-in occurred post-midnight on dutyDateStr
-    endDayOffset = 1;
-    if (checkInIso) {
-      const checkInDate = new Date(checkInIso);
-      if (!isNaN(checkInDate.getTime())) {
-        const checkInLocalKey = format(checkInDate, 'yyyy-MM-dd');
-        const checkInMinutes = checkInDate.getHours() * 60 + checkInDate.getMinutes();
-        if (checkInLocalKey === dutyDateStr && checkInMinutes < endM) {
-          endDayOffset = 0;
-        }
-      }
-    }
-  }
-
-  const shiftEndDate = new Date(
-    dateParts.year,
-    dateParts.month,
-    dateParts.day + endDayOffset,
-    endParts.hours,
-    endParts.minutes,
-    0,
-    0
-  );
-
-  return new Date(shiftEndDate.getTime() - 30 * 60 * 1000);
-}
-
 // Helper to determine the current active shift schedule based on current time
 function getLiveShiftSchedule(
   schedules: ShiftScheduleItem[],
@@ -1259,6 +1214,7 @@ export default function ShiftSchedulePage() {
   );
   const [tempAbsentOfficerIds, setTempAbsentOfficerIds] = useState<string[]>([]);
   const [isEditModalOpen, setIsEditModalOpen] = useState<boolean>(false);
+  const [isCheckOutConfirmModalOpen, setIsCheckOutConfirmModalOpen] = useState<boolean>(false);
 
   // "My Schedule" Calendar State
   const [calendarMonth, setCalendarMonth] = useState<Date>(new Date());
@@ -2368,23 +2324,6 @@ export default function ShiftSchedulePage() {
     );
   }, [isCheckedIn, hasUnclosedPriorShift, isMyTravelOrder, myAttendance, myAssignedSchedule]);
 
-  const checkOutUnlockDate = useMemo(() => {
-    if (!isCheckedIn || hasUnclosedPriorShift || !myAttendance) return null;
-    return computeCheckOutUnlockTime(
-      myAttendance.duty_date,
-      myAssignedSchedule?.startTime,
-      myAssignedSchedule?.endTime,
-      myAttendance.check_in_time
-    );
-  }, [isCheckedIn, hasUnclosedPriorShift, myAttendance, myAssignedSchedule]);
-
-  const isBeforeCheckOutWindow = Boolean(
-    isCheckedIn &&
-      !hasUnclosedPriorShift &&
-      checkOutUnlockDate &&
-      nowTick < checkOutUnlockDate.getTime()
-  );
-
   const geofenceCheck = useMemo(() => {
     if (!userCoords) return null;
     return checkGeofenceCoverage(userCoords, geofenceConfig);
@@ -2396,15 +2335,14 @@ export default function ShiftSchedulePage() {
     return !geofenceCheck.isInside;
   }, [geofenceConfig.isActive, geofenceCheck]);
 
-  // Primary Action Button Disable Rules:
+  // Primary Action Button Disable Rules (no time lock on Check In / Check Out):
   // - If closing an unclosed prior-day shift: only requires GeoFence & auth (bypasses today's Rest Day / Travel Order)
-  // - Otherwise: disabled on Rest Day, Travel Order, Checked Out Today, Before (end_time - 30m), or Outside GeoFence
+  // - Otherwise: disabled on Rest Day, Travel Order, Checked Out Today, or Outside GeoFence
   const isCheckInOutDisabled = hasUnclosedPriorShift
     ? isOutsideGeofence || isCheckingInOut || !currentUserId
     : isMyRestDay ||
       isMyTravelOrder ||
       isMyCheckedOutToday ||
-      isBeforeCheckOutWindow ||
       isOutsideGeofence ||
       isCheckingInOut ||
       !currentUserId;
@@ -2428,13 +2366,6 @@ export default function ShiftSchedulePage() {
 
       if (isMyCheckedOutToday) {
         showToast('You have already checked out for this shift.');
-        return;
-      }
-
-      if (isCheckedIn && isBeforeCheckOutWindow && checkOutUnlockDate) {
-        showToast(
-          `Check Out unlocks at ${format(checkOutUnlockDate, 'hh:mm a')} (30 minutes before shift end).`
-        );
         return;
       }
     }
@@ -2586,6 +2517,7 @@ export default function ShiftSchedulePage() {
           console.warn('Supabase check-out upsert notice (cached locally):', checkOutErr.message);
         }
 
+        setIsCheckOutConfirmModalOpen(false);
         showToast(
           wasPriorShift
             ? `Unclosed shift (${formatDutyDateShort(targetDutyDate)}) closed — Ready for today's attendance.`
@@ -2614,8 +2546,6 @@ export default function ShiftSchedulePage() {
     isMyTravelOrder,
     isMyCheckedOutToday,
     isCheckedIn,
-    isBeforeCheckOutWindow,
-    checkOutUnlockDate,
     userCoords,
     geofenceConfig,
     refreshGpsLocation,
@@ -3155,18 +3085,10 @@ export default function ShiftSchedulePage() {
                           : isMyRestDay
                             ? 'You are scheduled for a Rest Day today. Check-In and Check-Out are disabled.'
                             : isCheckedIn && myAttendance?.check_in_time
-                              ? isBeforeCheckOutWindow && checkOutUnlockDate
-                                ? `Checked in at ${format(
-                                    new Date(myAttendance.check_in_time),
-                                    'hh:mm a'
-                                  )} · Check Out unlocks at ${format(
-                                    checkOutUnlockDate,
-                                    'hh:mm a'
-                                  )} (30 mins before shift end).`
-                                : `Checked in at ${format(
-                                    new Date(myAttendance.check_in_time),
-                                    'hh:mm a'
-                                  )} · Click Check Out when completing your shift.`
+                              ? `Checked in at ${format(
+                                  new Date(myAttendance.check_in_time),
+                                  'hh:mm a'
+                                )} · Click Check Out when completing your shift.`
                               : isMyCheckedOutToday && myAttendance?.check_out_time
                                 ? `Completed shift — checked out at ${format(
                                     new Date(myAttendance.check_out_time),
@@ -3196,7 +3118,13 @@ export default function ShiftSchedulePage() {
                     {/* Primary Check In / Check Out / Checked Out Action Button */}
                     <button
                       type="button"
-                      onClick={handleToggleCheckInOut}
+                      onClick={() => {
+                        if (isCheckedIn) {
+                          setIsCheckOutConfirmModalOpen(true);
+                        } else {
+                          void handleToggleCheckInOut();
+                        }
+                      }}
                       disabled={isCheckInOutDisabled}
                       className={`inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-2xl text-sm font-bold transition-all shadow-sm flex-1 sm:flex-initial ${
                         isCheckInOutDisabled
@@ -3267,11 +3195,6 @@ export default function ShiftSchedulePage() {
                         ? 'Disabled: Location is turned OFF'
                         : 'Disabled: Must be inside GeoFence coverage area'}
                     </span>
-                  ) : isBeforeCheckOutWindow && checkOutUnlockDate ? (
-                    <span className="text-[11px] font-semibold text-amber-700 flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5 shrink-0" />
-                      Check Out unlocks at {format(checkOutUnlockDate, 'hh:mm a')} (30 mins before shift end)
-                    </span>
                   ) : (
                     <span className="text-[11px] font-medium text-emerald-700 flex items-center gap-1">
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
@@ -3297,8 +3220,20 @@ export default function ShiftSchedulePage() {
                   subtitle={liveShiftSchedule ? `${liveShiftSchedule.name} Active` : 'No Active Shift'}
                   icon={<UserCheck className="w-5 h-5 text-emerald-600" />}
                   iconBg="bg-emerald-50 text-emerald-600"
-                  change={presentOfficers.length > 0 ? "On Duty" : "None"}
-                  changeType={presentOfficers.length > 0 ? "positive" : "neutral"}
+                  ambientColor="bg-emerald-500/5"
+                  change={presentOfficers.length > 0 ? 'On Duty' : 'None'}
+                  changeType={presentOfficers.length > 0 ? 'positive' : 'neutral'}
+                />
+
+                <SummaryCard
+                  title="Absent Personnel"
+                  value={`${absentOfficers.length} Officers`}
+                  subtitle="Scheduled Not Checked In"
+                  icon={<UserX className="w-5 h-5 text-rose-600" />}
+                  iconBg="bg-rose-50 text-rose-600"
+                  ambientColor="bg-rose-500/5"
+                  change={absentOfficers.length > 0 ? 'Absent' : 'Zero Absent'}
+                  changeType={absentOfficers.length > 0 ? 'negative' : 'positive'}
                 />
 
                 <SummaryCard
@@ -3307,18 +3242,9 @@ export default function ShiftSchedulePage() {
                   subtitle="Scheduled Off-Duty Today"
                   icon={<Coffee className="w-5 h-5 text-amber-600" />}
                   iconBg="bg-amber-50 text-amber-600"
-                  change={todayRestPersonnel.length > 0 ? "Rest Day" : "None"}
+                  ambientColor="bg-amber-500/5"
+                  change={todayRestPersonnel.length > 0 ? 'Rest Day' : 'None'}
                   changeType="neutral"
-                />
-
-                <SummaryCard
-                  title="Total Active Roster"
-                  value={`${profiles.length} Officers`}
-                  subtitle={`${shiftSchedules.length} Shift Rotations Configured`}
-                  icon={<Users className="w-5 h-5 text-indigo-600" />}
-                  iconBg="bg-indigo-50 text-indigo-600"
-                  change="Full Roster"
-                  changeType="positive"
                 />
               </div>
             )}
@@ -4396,6 +4322,109 @@ export default function ShiftSchedulePage() {
                 </div>
               </motion.div>
             </div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ========================================================================= */}
+      {/* 4B. CONFIRM CHECK OUT MODAL */}
+      {/* ========================================================================= */}
+      <AnimatePresence>
+        {isCheckOutConfirmModalOpen && isCheckedIn && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs"
+            onClick={() => {
+              if (!isCheckingInOut) setIsCheckOutConfirmModalOpen(false);
+            }}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 12 }}
+              transition={{ duration: 0.18 }}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl p-6 sm:p-7 max-w-md w-full border border-[#E2E8F0] shadow-2xl space-y-5"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200 flex items-center justify-center shrink-0">
+                    <LogOut className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base sm:text-lg font-bold text-[#1E293B]">
+                      Confirm Shift Check Out
+                    </h3>
+                    <p className="text-xs text-[#505F76] font-medium mt-0.5">
+                      {hasUnclosedPriorShift && myAttendance?.duty_date
+                        ? `Closing unclosed shift from ${formatDutyDateShort(myAttendance.duty_date)}`
+                        : `${myAssignedSchedule?.name || liveShiftSchedule?.name || 'Current Duty Shift'}${
+                            myAssignedSchedule?.time ? ` (${myAssignedSchedule.time})` : ''
+                          }`}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isCheckingInOut}
+                  onClick={() => setIsCheckOutConfirmModalOpen(false)}
+                  className="w-8 h-8 rounded-xl flex items-center justify-center text-[#757680] hover:text-[#1E293B] hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-40"
+                  aria-label="Close check out confirmation"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="bg-[#F8FAFC] border border-[#E2E8F0] rounded-2xl p-4 space-y-2 text-xs text-[#505F76]">
+                {myAttendance?.check_in_time && (
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[#505F76]">Checked In At</span>
+                    <span className="font-bold text-[#1E293B] font-mono">
+                      {format(new Date(myAttendance.check_in_time), 'hh:mm:ss a')}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#505F76]">Check Out Time</span>
+                  <span className="font-bold text-rose-600 font-mono">
+                    {format(new Date(nowTick), 'hh:mm:ss a')}
+                  </span>
+                </div>
+                <p className="pt-2 border-t border-slate-200/80 text-[11px] leading-relaxed text-[#505F76]">
+                  Are you sure you want to check out now? Your duty attendance for this shift will be marked as{' '}
+                  <strong className="text-[#1E293B]">Completed</strong>.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={isCheckingInOut}
+                  onClick={() => setIsCheckOutConfirmModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl border border-[#E2E8F0] text-xs font-bold text-[#505F76] hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isCheckingInOut || isOutsideGeofence}
+                  onClick={() => void handleToggleCheckInOut()}
+                  className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-2 transition-all shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isCheckingInOut ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Checking Out...</span>
+                    </>
+                  ) : (
+                    <>
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Confirm Check Out</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </motion.div>
           </div>
         )}
       </AnimatePresence>

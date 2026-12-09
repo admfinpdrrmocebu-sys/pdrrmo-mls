@@ -32,6 +32,8 @@ const DEVICE_SESSION_STORAGE_KEY = 'pdrrmo_device_session_v1';
 const DEVICE_PROFILE_STORAGE_KEY = 'pdrrmo_device_profile_v1';
 const REMEMBER_TERMINAL_STORAGE_KEY = 'pdrrmo_remember_terminal';
 const CUSTOM_ROLES_STORAGE_KEY = 'pdrrmo_custom_roles';
+export const INCOMPLETE_PROFILE_DISMISSED_KEY = 'pdrrmo_incomplete_profile_dismissed_v1';
+export const INCOMPLETE_PROFILE_DISMISSAL_EVENT = 'pdrrmo:incomplete-profile-dismissal-change';
 
 interface StoredDeviceSession {
   access_token: string;
@@ -131,6 +133,35 @@ function writeStoredDeviceProfile(profile: UserProfile): void {
   }
 }
 
+export function readIncompleteProfileDismissedUserId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem(INCOMPLETE_PROFILE_DISMISSED_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function dismissIncompleteProfilePrompt(userId: string): void {
+  if (typeof window === 'undefined' || !userId) return;
+  try {
+    localStorage.setItem(INCOMPLETE_PROFILE_DISMISSED_KEY, userId);
+    window.dispatchEvent(new Event(INCOMPLETE_PROFILE_DISMISSAL_EVENT));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+export function clearIncompleteProfileDismissal(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(INCOMPLETE_PROFILE_DISMISSED_KEY);
+    window.dispatchEvent(new Event(INCOMPLETE_PROFILE_DISMISSAL_EVENT));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function clearStoredDeviceAuth(): void {
   if (typeof window === 'undefined') return;
   try {
@@ -139,6 +170,7 @@ function clearStoredDeviceAuth(): void {
   } catch {
     // Ignore storage errors
   }
+  clearIncompleteProfileDismissal();
 }
 
 function readStoredRoles(): RoleDefinition[] {
@@ -164,6 +196,9 @@ function buildFallbackProfile(currentUser: User): UserProfile {
     full_name: meta.full_name || currentUser.email?.split('@')[0] || 'Monitoring Officer',
     email: currentUser.email || '',
     position_title: meta.position || 'Monitoring Officer',
+    work_position: meta.work_position || null,
+    mobile_number: meta.mobile_number || null,
+    secondary_mobile_number: meta.secondary_mobile_number || null,
     role: meta.role || 'monitoring',
     division: meta.division || 'Provincial Disaster Risk Reduction Management Office',
     avatar_url: meta.avatar_url || null,
@@ -178,6 +213,9 @@ export interface UserProfile {
   full_name: string;
   email: string;
   position_title: string;
+  work_position?: string | null;
+  mobile_number?: string | null;
+  secondary_mobile_number?: string | null;
   role: 'admin' | 'monitoring' | 'staff' | string;
   division: string;
   avatar_url?: string | null;
@@ -336,6 +374,9 @@ export function AuthProvider({
           ...data,
           full_name: data.full_name,
           position_title: data.position_title,
+          work_position: data.work_position ?? null,
+          mobile_number: data.mobile_number ?? null,
+          secondary_mobile_number: data.secondary_mobile_number ?? null,
           role: data.role,
           default_shift: data.default_shift,
           is_active: data.is_active,
@@ -778,6 +819,9 @@ export function AuthProvider({
             error: 'Authentication succeeded but no session was returned.',
           };
         }
+
+        // Clear any cached "Do it Later" profile prompt dismissal on fresh sign-in
+        clearIncompleteProfileDismissal();
 
         // Persist device session immediately so the terminal remembers this login
         writeStoredDeviceSession(data.session);

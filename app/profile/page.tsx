@@ -5,10 +5,14 @@ import {
   User,
   Mail,
   Briefcase,
+  Shield,
+  Smartphone,
+  Phone,
   Lock,
   Eye,
   EyeOff,
   CheckCircle2,
+  AlertCircle,
   Save,
   RotateCcw,
   PenTool,
@@ -110,6 +114,18 @@ async function compressImage(
   });
 }
 
+/**
+ * Validates standard Philippine / international mobile phone number formats
+ * (e.g., 0917 123 4567, +63 917 123 4567, 09171234567).
+ */
+function isValidMobileNumber(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (!/^\+?[\d\s\-()]+$/.test(trimmed)) return false;
+  const digitsOnly = trimmed.replace(/\D/g, '');
+  return digitsOnly.length >= 10 && digitsOnly.length <= 15;
+}
+
 export default function ProfilePage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { profile, user, refreshProfile, signOut } = useAuth();
@@ -117,7 +133,10 @@ export default function ProfilePage() {
   // Officer Profile State
   const [fullName, setFullName] = useState('Alex Thompson');
   const [email, setEmail] = useState('operator@pdrrmo.gov.ph');
-  const [position, setPosition] = useState('Lead Dispatch Operations Officer');
+  const [systemRole, setSystemRole] = useState('Monitoring Officer');
+  const [workPosition, setWorkPosition] = useState('');
+  const [mobileNumber, setMobileNumber] = useState('');
+  const [secondaryMobileNumber, setSecondaryMobileNumber] = useState('');
   const [division, setDivision] = useState('Provincial Disaster Risk Reduction Management Office');
   const [profileImage, setProfileImage] = useState<string | null>(null);
   const [selectedAvatarFile, setSelectedAvatarFile] = useState<File | null>(null);
@@ -152,6 +171,7 @@ export default function ProfilePage() {
   const [toastNotification, setToastNotification] = useState<{
     message: string;
     submessage?: string;
+    variant?: 'success' | 'error';
   } | null>(null);
 
   // Synchronize state when Supabase profile loads
@@ -159,7 +179,10 @@ export default function ProfilePage() {
     if (profile) {
       setFullName(profile.full_name || '');
       setEmail(profile.email || '');
-      setPosition(profile.position_title || 'Monitoring Officer');
+      setSystemRole(profile.position_title || 'Monitoring Officer');
+      setWorkPosition(profile.work_position || '');
+      setMobileNumber(profile.mobile_number || '');
+      setSecondaryMobileNumber(profile.secondary_mobile_number || '');
       setDivision(profile.division || 'Provincial Disaster Risk Reduction Management Office');
       if (profile.avatar_url) setProfileImage(profile.avatar_url);
       if (profile.signature_url) {
@@ -227,11 +250,62 @@ export default function ProfilePage() {
     setIsSaving(true);
 
     try {
+      const trimmedFullName = fullName.trim();
+      const trimmedWorkPosition = workPosition.trim();
+      const trimmedMobile = mobileNumber.trim();
+      const trimmedSecondaryMobile = secondaryMobileNumber.trim();
+
+      if (!trimmedFullName) {
+        setToastNotification({
+          message: 'Full Name Required',
+          submessage: 'Please enter your full name before saving.',
+          variant: 'error',
+        });
+        setTimeout(() => setToastNotification(null), 4000);
+        setIsSaving(false);
+        return;
+      }
+
+      if (!trimmedWorkPosition) {
+        setToastNotification({
+          message: 'Position Required',
+          submessage: 'Please enter your work position before saving.',
+          variant: 'error',
+        });
+        setTimeout(() => setToastNotification(null), 4000);
+        setIsSaving(false);
+        return;
+      }
+
+      if (!isValidMobileNumber(trimmedMobile)) {
+        setToastNotification({
+          message: 'Invalid Mobile Number',
+          submessage: 'Please enter a valid primary mobile number (10–15 digits, e.g., 09XX XXX XXXX).',
+          variant: 'error',
+        });
+        setTimeout(() => setToastNotification(null), 4000);
+        setIsSaving(false);
+        return;
+      }
+
+      if (trimmedSecondaryMobile && !isValidMobileNumber(trimmedSecondaryMobile)) {
+        setToastNotification({
+          message: 'Invalid Secondary Mobile Number',
+          submessage: 'Please enter a valid secondary mobile number or leave it blank.',
+          variant: 'error',
+        });
+        setTimeout(() => setToastNotification(null), 4000);
+        setIsSaving(false);
+        return;
+      }
+
       if (newPassword && newPassword !== confirmPassword) {
         setToastNotification({
           message: 'Password Mismatch',
           submessage: 'New password and confirmation password do not match.',
+          variant: 'error',
         });
+        setTimeout(() => setToastNotification(null), 4000);
         setIsSaving(false);
         return;
       }
@@ -308,7 +382,10 @@ export default function ProfilePage() {
         const { error: profileError } = await supabase
           .from('profiles')
           .update({
-            full_name: fullName.trim(),
+            full_name: trimmedFullName,
+            work_position: trimmedWorkPosition,
+            mobile_number: trimmedMobile,
+            secondary_mobile_number: trimmedSecondaryMobile || null,
             signature_url: finalSignatureUrl,
             avatar_url: finalAvatarUrl?.startsWith('data:') ? undefined : finalAvatarUrl,
             updated_at: new Date().toISOString(),
@@ -316,7 +393,7 @@ export default function ProfilePage() {
           .eq('id', user.id);
 
         if (profileError) {
-          console.warn('Profile DB update error:', profileError.message);
+          throw new Error(profileError.message);
         }
 
         await refreshProfile();
@@ -329,7 +406,8 @@ export default function ProfilePage() {
       setConfirmPassword('');
       setToastNotification({
         message: 'Profile Updated Successfully',
-        submessage: 'Your officer credentials and digital signature have been saved.',
+        submessage: 'Your officer credentials, contact details, and digital signature have been saved.',
+        variant: 'success',
       });
       setTimeout(() => setToastNotification(null), 4000);
     } catch (err: unknown) {
@@ -337,6 +415,7 @@ export default function ProfilePage() {
       setToastNotification({
         message: 'Update Failed',
         submessage: message,
+        variant: 'error',
       });
       setTimeout(() => setToastNotification(null), 4000);
     } finally {
@@ -349,7 +428,10 @@ export default function ProfilePage() {
     if (profile) {
       setFullName(profile.full_name || '');
       setEmail(profile.email || '');
-      setPosition(profile.position_title || 'Monitoring Officer');
+      setSystemRole(profile.position_title || 'Monitoring Officer');
+      setWorkPosition(profile.work_position || '');
+      setMobileNumber(profile.mobile_number || '');
+      setSecondaryMobileNumber(profile.secondary_mobile_number || '');
       setDivision(profile.division || 'Provincial Disaster Risk Reduction Management Office');
       setProfileImage(profile.avatar_url || null);
       setCurrentSignature(profile.signature_url || null);
@@ -442,8 +524,12 @@ export default function ProfilePage() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h2 className="text-lg font-bold text-[#1E293B]">{fullName}</h2>
-                    <p className="text-xs text-[#004AC6] font-semibold">{position}</p>
-                    <p className="text-xs text-[#505F76] mt-0.5">{division}</p>
+                    <p className="text-xs text-[#004AC6] font-semibold">
+                      {workPosition.trim() || systemRole}
+                    </p>
+                    <p className="text-xs text-[#505F76] mt-0.5">
+                      {workPosition.trim() ? `${systemRole} • ${division}` : division}
+                    </p>
                     <div className="mt-3">
                       <button
                         type="button"
@@ -527,21 +613,88 @@ export default function ProfilePage() {
                 </div>
               </div>
 
-              {/* Position / Role (Assigned by Admin - Disabled) */}
-              <div className="flex flex-col gap-1.5 sm:col-span-2">
-                <label htmlFor="position" className="text-xs font-bold text-[#505F76]">
-                  Position / Role
+              {/* System Role (Assigned by Admin - Disabled) */}
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="systemRole" className="text-xs font-bold text-[#505F76]">
+                  System Role
                 </label>
                 <div className="relative flex items-center w-full">
                   <span className="absolute left-4 flex items-center justify-center text-[#94A3B8] pointer-events-none">
+                    <Shield className="w-4 h-4" />
+                  </span>
+                  <input
+                    id="systemRole"
+                    type="text"
+                    disabled
+                    value={systemRole}
+                    className="w-full bg-slate-100/90 border border-[#E2E8F0] rounded-full py-3 pl-11 pr-4 text-sm text-[#505F76] font-medium cursor-not-allowed select-none"
+                  />
+                </div>
+              </div>
+
+              {/* Position (Work Position - Required) */}
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="workPosition" className="text-xs font-bold text-[#505F76]">
+                  Position <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative flex items-center w-full">
+                  <span className="absolute left-4 flex items-center justify-center text-[#757680] pointer-events-none">
                     <Briefcase className="w-4 h-4" />
                   </span>
                   <input
-                    id="position"
+                    id="workPosition"
                     type="text"
-                    disabled
-                    value={position}
-                    className="w-full bg-slate-100/90 border border-[#E2E8F0] rounded-full py-3 pl-11 pr-4 text-sm text-[#505F76] font-medium cursor-not-allowed select-none"
+                    required
+                    value={workPosition}
+                    onChange={(e) => setWorkPosition(e.target.value)}
+                    placeholder="e.g., DRRM Officer II, Operations Staff"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-full py-3 pl-11 pr-4 text-sm text-[#1E293B] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#004AC6] focus:bg-white focus:ring-2 focus:ring-[#004AC6]/15 hover:border-[#CBD5E1] transition-all"
+                  />
+                </div>
+              </div>
+
+              {/* Mobile Number (Required) */}
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="mobileNumber" className="text-xs font-bold text-[#505F76]">
+                  Mobile Number <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative flex items-center w-full">
+                  <span className="absolute left-4 flex items-center justify-center text-[#757680] pointer-events-none">
+                    <Smartphone className="w-4 h-4" />
+                  </span>
+                  <input
+                    id="mobileNumber"
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
+                    required
+                    value={mobileNumber}
+                    onChange={(e) => setMobileNumber(e.target.value)}
+                    placeholder="09XX XXX XXXX"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-full py-3 pl-11 pr-4 text-sm text-[#1E293B] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#004AC6] focus:bg-white focus:ring-2 focus:ring-[#004AC6]/15 hover:border-[#CBD5E1] transition-all"
+                  />
+                </div>
+              </div>
+
+              {/* Secondary Mobile Number (Optional) */}
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="secondaryMobileNumber" className="text-xs font-bold text-[#505F76]">
+                  Secondary Mobile Number{' '}
+                  <span className="text-[11px] font-medium text-[#94A3B8]">(Optional)</span>
+                </label>
+                <div className="relative flex items-center w-full">
+                  <span className="absolute left-4 flex items-center justify-center text-[#757680] pointer-events-none">
+                    <Phone className="w-4 h-4" />
+                  </span>
+                  <input
+                    id="secondaryMobileNumber"
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
+                    value={secondaryMobileNumber}
+                    onChange={(e) => setSecondaryMobileNumber(e.target.value)}
+                    placeholder="09XX XXX XXXX (Optional)"
+                    className="w-full bg-[#F8FAFC] border border-[#E2E8F0] rounded-full py-3 pl-11 pr-4 text-sm text-[#1E293B] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#004AC6] focus:bg-white focus:ring-2 focus:ring-[#004AC6]/15 hover:border-[#CBD5E1] transition-all"
                   />
                 </div>
               </div>
@@ -696,7 +849,9 @@ export default function ProfilePage() {
                   )}
                   <div className="mt-2 text-center">
                     <p className="text-[11px] font-semibold text-[#1E293B]">{fullName}</p>
-                    <p className="text-[10px] text-[#757680]">{position}</p>
+                    <p className="text-[10px] text-[#757680]">
+                      {workPosition.trim() || systemRole}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -747,8 +902,18 @@ export default function ProfilePage() {
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
             className="fixed bottom-6 right-6 z-50 bg-[#1E293B] text-white px-5 py-3.5 rounded-2xl shadow-2xl border border-slate-700 flex items-center gap-3 print:hidden"
           >
-            <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
-              <CheckCircle2 className="w-5 h-5" />
+            <div
+              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                toastNotification.variant === 'error'
+                  ? 'bg-rose-500/20 text-rose-400'
+                  : 'bg-emerald-500/20 text-emerald-400'
+              }`}
+            >
+              {toastNotification.variant === 'error' ? (
+                <AlertCircle className="w-5 h-5" />
+              ) : (
+                <CheckCircle2 className="w-5 h-5" />
+              )}
             </div>
             <div>
               <p className="text-sm font-bold">{toastNotification.message}</p>

@@ -79,6 +79,8 @@ export const defaultRoles: RoleItem[] = [
       { screen: 'Screen Projector', level: 'Full Access' },
       { screen: 'Drone Stream', level: 'Full Access' },
       { screen: 'Hazard Map', level: 'View Only' },
+      { screen: 'Contact Directory', level: 'Full Access' },
+      { screen: 'EOC Management', level: 'Full Access' },
     ],
   },
   {
@@ -102,6 +104,8 @@ export const defaultRoles: RoleItem[] = [
       { screen: 'Screen Projector', level: 'View Only' },
       { screen: 'Drone Stream', level: 'Full Access' },
       { screen: 'Hazard Map', level: 'View Only' },
+      { screen: 'Contact Directory', level: 'View Only' },
+      { screen: 'EOC Management', level: 'View Only' },
     ],
   },
   {
@@ -125,6 +129,8 @@ export const defaultRoles: RoleItem[] = [
       { screen: 'Screen Projector', level: 'View Only' },
       { screen: 'Drone Stream', level: 'View Only' },
       { screen: 'Hazard Map', level: 'View Only' },
+      { screen: 'Contact Directory', level: 'View Only' },
+      { screen: 'EOC Management', level: 'View Only' },
     ],
   },
 ];

@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   MoreVertical,
   CheckCircle2,
@@ -11,6 +11,9 @@ import {
   Activity,
   Anchor,
   AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  X,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { SummaryCard } from '@/components/card';
@@ -32,6 +35,9 @@ export interface AnalyticsTabProps {
   onOpenEditLgu: (lgu: LGUAnalyticsSummary) => void;
 }
 
+const ITEMS_PER_PAGE = 10;
+const SEARCH_DEBOUNCE_MS = 250;
+
 export const AnalyticsTab = React.memo(function AnalyticsTab({
   isLoadingAnalytics,
   analyticsLoaded,
@@ -47,6 +53,41 @@ export const AnalyticsTab = React.memo(function AnalyticsTab({
   onOpenViewDrawer,
   onOpenEditLgu,
 }: AnalyticsTabProps) {
+  const [localSearch, setLocalSearch] = useState(analyticsSearchQuery);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  // Keep local input in sync if parent query changes externally
+  useEffect(() => {
+    setLocalSearch(analyticsSearchQuery);
+  }, [analyticsSearchQuery]);
+
+  // Debounce search propagation to parent so typing doesn't re-render RollCallPage on every keystroke
+  useEffect(() => {
+    if (localSearch === analyticsSearchQuery) return;
+    const timer = window.setTimeout(() => {
+      onSearchChange(localSearch);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [localSearch, analyticsSearchQuery, onSearchChange]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [analyticsSearchQuery]);
+
+  const totalItems = filteredLguAnalytics.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / ITEMS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+
+  const paginatedLguAnalytics = useMemo(() => {
+    const start = (safePage - 1) * ITEMS_PER_PAGE;
+    return filteredLguAnalytics.slice(start, start + ITEMS_PER_PAGE);
+  }, [filteredLguAnalytics, safePage]);
+
+  const handlePageChange = (nextPage: number) => {
+    setCurrentPage(Math.max(1, Math.min(totalPages, nextPage)));
+    onToggleAnalyticsMenu(null);
+  };
+
   return (
     <div className="space-y-6">
       {/* 1. Summary Cards Section */}
@@ -116,16 +157,29 @@ export const AnalyticsTab = React.memo(function AnalyticsTab({
             </div>
           </div>
 
-          {/* Search Box */}
+          {/* Search Box (Debounced 250ms) */}
           <div className="relative w-full sm:w-72">
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#757680]" />
             <input
               type="text"
-              value={analyticsSearchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Search LGU or code..."
-              className="w-full bg-white border border-[#E2E8F0] rounded-full pl-9 pr-4 py-2 text-xs text-[#1E293B] placeholder-[#757680] focus:outline-none focus:border-[#004AC6] shadow-2xs"
+              value={localSearch}
+              onChange={(e) => setLocalSearch(e.target.value)}
+              placeholder="Search LGU name..."
+              className="w-full bg-white border border-[#E2E8F0] rounded-full pl-9 pr-9 py-2 text-xs text-[#1E293B] placeholder-[#757680] focus:outline-none focus:border-[#004AC6] shadow-2xs"
             />
+            {localSearch && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLocalSearch('');
+                  onSearchChange('');
+                }}
+                aria-label="Clear search"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#757680] hover:text-[#1E293B] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -142,7 +196,7 @@ export const AnalyticsTab = React.memo(function AnalyticsTab({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredLguAnalytics.length === 0 ? (
+              {paginatedLguAnalytics.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-12 text-center text-slate-400">
                     <Activity className="w-8 h-8 mx-auto mb-2 opacity-40 text-slate-400" />
@@ -150,32 +204,27 @@ export const AnalyticsTab = React.memo(function AnalyticsTab({
                   </td>
                 </tr>
               ) : (
-                filteredLguAnalytics.map((lgu) => (
+                paginatedLguAnalytics.map((lgu) => (
                   <tr
                     key={lgu.id}
                     className="hover:bg-slate-50/70 transition-colors group"
                   >
-                    {/* LGU Name & Code */}
+                    {/* LGU Name */}
                     <td className="py-4 px-4 sm:px-6">
-                      <div className="flex items-center gap-3">
-                        <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-md bg-slate-100 text-[#505F76] border border-slate-200 shrink-0">
-                          {lgu.code}
+                      <div>
+                        <span className="font-bold text-[#1E293B] block text-sm">
+                          {lgu.name}
                         </span>
-                        <div>
-                          <span className="font-bold text-[#1E293B] block text-sm">
-                            {lgu.name}
+                        {lgu.hasPort ? (
+                          <span className="text-[11px] text-sky-700 font-semibold flex items-center gap-1 mt-0.5">
+                            <Anchor className="w-3 h-3" />
+                            {lgu.portName && lgu.portName !== 'None' ? lgu.portName : 'Coastal Port'}
                           </span>
-                          {lgu.hasPort ? (
-                            <span className="text-[11px] text-sky-700 font-semibold flex items-center gap-1 mt-0.5">
-                              <Anchor className="w-3 h-3" />
-                              {lgu.portName && lgu.portName !== 'None' ? lgu.portName : 'Coastal Port'}
-                            </span>
-                          ) : (
-                            <span className="text-[10px] text-slate-400 font-medium">
-                              Inland Station
-                            </span>
-                          )}
-                        </div>
+                        ) : (
+                          <span className="text-[10px] text-slate-400 font-medium">
+                            Inland Station
+                          </span>
+                        )}
                       </div>
                     </td>
 
@@ -277,6 +326,51 @@ export const AnalyticsTab = React.memo(function AnalyticsTab({
             </tbody>
           </table>
         </div>
+
+        {/* Pagination Footer */}
+        {totalItems > 0 && (
+          <div className="p-4 sm:px-6 border-t border-[#E2E8F0] bg-[#F8FAFC]/80 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <span className="text-xs text-[#505F76] font-medium">
+              Showing{' '}
+              <strong className="text-[#1E293B]">
+                {(safePage - 1) * ITEMS_PER_PAGE + 1}
+              </strong>{' '}
+              to{' '}
+              <strong className="text-[#1E293B]">
+                {Math.min(safePage * ITEMS_PER_PAGE, totalItems)}
+              </strong>{' '}
+              of <strong className="text-[#1E293B]">{totalItems}</strong> stations
+            </span>
+
+            {totalPages > 1 && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => handlePageChange(safePage - 1)}
+                  className="w-8 h-8 rounded-full border border-[#E2E8F0] bg-white flex items-center justify-center text-[#505F76] hover:text-[#004AC6] hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  aria-label="Previous page"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+
+                <span className="text-xs font-bold text-[#1E293B] px-2">
+                  Page {safePage} of {totalPages}
+                </span>
+
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => handlePageChange(safePage + 1)}
+                  className="w-8 h-8 rounded-full border border-[#E2E8F0] bg-white flex items-center justify-center text-[#505F76] hover:text-[#004AC6] hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  aria-label="Next page"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

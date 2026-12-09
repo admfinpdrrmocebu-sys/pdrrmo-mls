@@ -11,11 +11,13 @@ import type { DroneStreamItem } from '@/app/drone-stream/page';
 import type { CustomDropdownOption } from '@/components/input';
 import type { PendingInvitation, UserAccount } from '@/app/users/_components/types';
 import type {
+  ActiveRollCallInfo,
   ActiveShiftInfo,
   DashboardTimeRange,
   ReportTypeRow,
   RollCallSessionRow,
   ShiftLogRow,
+  ShiftSummaryMetrics,
 } from '@/app/dashboard/_components/types';
 import type {
   ActiveShiftRecord,
@@ -47,6 +49,12 @@ import type {
   ShiftScheduleItem as ShiftSettingsScheduleItem,
 } from '@/app/settings/shifts/_components/types';
 import type { AffiliatedAppRecord } from '@/app/settings/affiliated-apps/_components/types';
+import type {
+  AffiliatedContactItem,
+  DirectoryTab,
+  LguContactItem,
+  ProfileContactItem,
+} from '@/app/contact-directory/_components/types';
 
 // Re-use or define minimal types matching the respective pages
 export interface CachedLogsScreenData {
@@ -71,7 +79,9 @@ export interface CachedDashboardData {
   totalFilesCount: number;
   totalStorageStr: string;
   totalUsersCount: number;
+  shiftSummary?: ShiftSummaryMetrics;
   activeShift: ActiveShiftInfo | null;
+  activeRollCall?: ActiveRollCallInfo | null;
   allLogs: ShiftLogRow[];
   reportTypes: ReportTypeRow[];
   rollCallSessions: RollCallSessionRow[];
@@ -198,6 +208,16 @@ export interface CachedAffiliatedAppsSettingsData {
   fetchedAt: number;
 }
 
+export interface CachedContactDirectoryData {
+  profiles: ProfileContactItem[];
+  lguContacts: LguContactItem[];
+  affiliatedContacts: AffiliatedContactItem[];
+  areaSuggestions: string[];
+  activeTab: DirectoryTab;
+  signature: string;
+  fetchedAt: number;
+}
+
 let _usersScreenCache: CachedUsersScreenData | null = null;
 let _dashboardCache: CachedDashboardData | null = null;
 let _logsScreenCache: CachedLogsScreenData | null = null;
@@ -209,6 +229,7 @@ let _areasScreenCache: CachedAreasScreenData | null = null;
 let _logSettingsScreenCache: CachedLogSettingsScreenData | null = null;
 let _shiftSettingsScreenCache: CachedShiftSettingsScreenData | null = null;
 let _affiliatedAppsSettingsCache: CachedAffiliatedAppsSettingsData | null = null;
+let _contactDirectoryCache: CachedContactDirectoryData | null = null;
 
 // =============================================================================
 // SESSION STORAGE SWR PERSISTENCE (Survives F5 Hard Refresh — Zero Cookie Bloat)
@@ -223,6 +244,7 @@ const SWR_STORAGE_KEYS = {
   areas: 'pdrrmo_swr_areas_v1',
   logSettings: 'pdrrmo_swr_log_settings_v1',
   access: 'pdrrmo_swr_access_v1',
+  contactDirectory: 'pdrrmo_swr_contact_directory_v1',
 } as const;
 
 interface SwrEnvelope<T> {
@@ -619,6 +641,41 @@ export function patchCachedAffiliatedAppsSettingsData(
 }
 
 // =============================================================================
+// CONTACT DIRECTORY SCREEN CACHE
+// =============================================================================
+
+export function getCachedContactDirectoryData(): CachedContactDirectoryData | null {
+  return _contactDirectoryCache;
+}
+
+/**
+ * Hydrates the Contact Directory SWR cache from sessionStorage strictly AFTER
+ * ContactDirectoryPage has mounted/hydrated so parent AuthProvider effects can
+ * never populate it ahead of route hydration on F5 hard reloads.
+ */
+export function hydrateContactDirectoryCacheFromStorage(): CachedContactDirectoryData | null {
+  if (!_contactDirectoryCache) {
+    _contactDirectoryCache = readSwrStorage<CachedContactDirectoryData>(
+      SWR_STORAGE_KEYS.contactDirectory
+    );
+  }
+  return _contactDirectoryCache;
+}
+
+export function setCachedContactDirectoryData(data: CachedContactDirectoryData): void {
+  _contactDirectoryCache = data;
+  writeSwrStorage(SWR_STORAGE_KEYS.contactDirectory, data);
+}
+
+export function patchCachedContactDirectoryData(
+  patch: Partial<CachedContactDirectoryData>
+): void {
+  if (!_contactDirectoryCache) return;
+  _contactDirectoryCache = { ..._contactDirectoryCache, ...patch };
+  writeSwrStorage(SWR_STORAGE_KEYS.contactDirectory, _contactDirectoryCache);
+}
+
+// =============================================================================
 // CACHE RESET (e.g. on user sign out)
 // =============================================================================
 
@@ -637,6 +694,7 @@ export function clearOperationalScreensCache(): void {
   _logSettingsScreenCache = null;
   _shiftSettingsScreenCache = null;
   _affiliatedAppsSettingsCache = null;
+  _contactDirectoryCache = null;
   _hasHydratedFromStorage = false;
 
   if (typeof window !== 'undefined') {

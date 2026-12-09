@@ -28,7 +28,7 @@ export default function LoginPage() {
             </div>
 
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#1E293B]">
-              Monitoring Logging System (MLS)
+              CPIDOCS
             </h1>
             <p className="text-xs text-[#505F76] mt-1 font-medium">
               Provincial Disaster Risk Reduction and Management Office

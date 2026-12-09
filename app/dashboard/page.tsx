@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { format } from 'date-fns';
 import { motion, AnimatePresence } from 'motion/react';
 import { AppLayoutShell } from '@/components/nav-route';
+import { useAuth } from '@/lib/auth';
 import { useTheme } from '@/lib/theme/theme-context';
 import { supabase } from '@/lib/supabase/client';
 import {
@@ -13,17 +15,21 @@ import {
 } from '@/lib/cache/screen-data-cache';
 import {
   formatBytes,
+  getLiveShiftSchedule,
+  type ActiveRollCallInfo,
   type ActiveShiftInfo,
   type DashboardTimeRange,
   type ReportTypeRow,
   type RollCallSessionRow,
   type ShiftLogRow,
+  type ShiftSummaryMetrics,
 } from './_components/types';
 import {
   DashboardChartsSkeleton,
   DashboardSummarySkeleton,
 } from './_components/dashboard-skeletons';
 import { ActiveShiftBanner } from './_components/active-shift-banner';
+import { EocProgressBanner } from './_components/eoc-progress-banner';
 import { DashboardSummarySection } from './_components/dashboard-summary-section';
 import { LogActivityTrendCard } from './_components/log-activity-trend-card';
 import { LogDistributionCard } from './_components/log-distribution-card';
@@ -48,13 +54,33 @@ interface ActiveShiftQueryRow {
   lead_officer?: LeadOfficerJoinedRow | LeadOfficerJoinedRow[] | null;
 }
 
+interface ActiveRollCallQueryRow {
+  id: string;
+  session_time: string | null;
+  frequency: string | null;
+  conducted_by: string | null;
+  present_count: number | null;
+  total_stations: number | null;
+  created_at: string;
+  conductor?: LeadOfficerJoinedRow | LeadOfficerJoinedRow[] | null;
+}
+
+const DEFAULT_SHIFT_SUMMARY: ShiftSummaryMetrics = {
+  presentOfficersCount: 0,
+  absentOfficersCount: 0,
+  restDayOfficersCount: 0,
+  liveShiftName: null,
+};
+
 function buildDashboardSignature(params: {
   todayCount: number;
   yesterdayCount: number;
   totalFiles: number;
   totalBytes: number;
   totalUsers: number;
+  shiftSummary: ShiftSummaryMetrics;
   activeShift: ActiveShiftInfo | null;
+  activeRollCall: ActiveRollCallInfo | null;
   recentLogs: ShiftLogRow[];
   reportTypes: ReportTypeRow[];
   rollCallSessions: RollCallSessionRow[];
@@ -65,7 +91,9 @@ function buildDashboardSignature(params: {
     totalFiles,
     totalBytes,
     totalUsers,
+    shiftSummary,
     activeShift,
+    activeRollCall,
     recentLogs,
     reportTypes,
     rollCallSessions,
@@ -74,6 +102,12 @@ function buildDashboardSignature(params: {
   const shiftKey = activeShift
     ? `${activeShift.id}:${activeShift.shift_label}:${activeShift.lead_officer_name}:${activeShift.lead_officer_role}:${activeShift.lead_officer_avatar ?? ''}:${activeShift.started_at}`
     : 'none';
+
+  const activeRcKey = activeRollCall
+    ? `${activeRollCall.id}:${activeRollCall.conductor_name}:${activeRollCall.present_count}:${activeRollCall.total_stations}:${activeRollCall.started_at}`
+    : 'none';
+
+  const shiftSummaryKey = `${shiftSummary.presentOfficersCount}:${shiftSummary.absentOfficersCount}:${shiftSummary.restDayOfficersCount}:${shiftSummary.liveShiftName ?? ''}`;
 
   const latestLog = recentLogs[0];
   const logsKey = `${recentLogs.length}:${latestLog?.id ?? ''}:${latestLog?.created_at ?? ''}:${latestLog?.report_type_name ?? ''}`;
@@ -93,7 +127,9 @@ function buildDashboardSignature(params: {
     totalFiles,
     totalBytes,
     totalUsers,
+    shiftSummaryKey,
     shiftKey,
+    activeRcKey,
     logsKey,
     typesKey,
     rollCallKey,
@@ -119,6 +155,10 @@ function computeLogsTrend(
 }
 
 export default function DashboardPage() {
+  const { user } = useAuth();
+  const currentUserId = user?.id ?? null;
+  const currentUserIdRef = useRef<string | null>(currentUserId);
+  currentUserIdRef.current = currentUserId;
   const { isDark } = useTheme();
   const [initialCache] = useState<CachedDashboardData | null>(() =>
     getCachedDashboardData()
@@ -132,9 +172,12 @@ export default function DashboardPage() {
   );
   const [isLoading, setIsLoading] = useState<boolean>(() => !initialCache);
 
-  // Active Shift State (Realtime)
+  // Active Shift & Roll Call State (Realtime)
   const [activeShift, setActiveShift] = useState<ActiveShiftInfo | null>(
     () => initialCache?.activeShift ?? null
+  );
+  const [activeRollCall, setActiveRollCall] = useState<ActiveRollCallInfo | null>(
+    () => initialCache?.activeRollCall ?? null
   );
 
   // Summary Metrics State
@@ -160,6 +203,9 @@ export default function DashboardPage() {
 
   const [totalUsersCount, setTotalUsersCount] = useState<number>(
     () => initialCache?.totalUsersCount ?? 0
+  );
+  const [shiftSummary, setShiftSummary] = useState<ShiftSummaryMetrics>(
+    () => initialCache?.shiftSummary ?? DEFAULT_SHIFT_SUMMARY
   );
 
   // Raw Database Data for Dynamic Charting
@@ -212,6 +258,7 @@ export default function DashboardPage() {
 
         const today = new Date();
         const todayStr = today.toISOString().split('T')[0];
+        const localTodayStr = format(today, 'yyyy-MM-dd');
 
         const yesterday = new Date(today);
         yesterday.setDate(yesterday.getDate() - 1);
@@ -230,6 +277,10 @@ export default function DashboardPage() {
           recentLogsRes,
           rollCallRes,
           activeShiftRes,
+          activeRollCallRes,
+          shiftSchedulesRes,
+          todayRosterRes,
+          todayAttendanceRes,
         ] = await Promise.all([
           // 1. Today's Logs Count
           supabase
@@ -246,11 +297,11 @@ export default function DashboardPage() {
           // 3. Archives Total Files and Total Storage Size
           supabase.from('archives').select('id, file_size_bytes'),
 
-          // 4. Total Active Profiles
+          // 4. Active Profiles (count + default_shift for roster/absent parity with /shifts)
           supabase
             .from('profiles')
-            .select('id', { count: 'exact', head: true })
-            .eq('is_active', true),
+            .select('id, email, default_shift, is_active')
+            .neq('is_active', false),
 
           // 5. Active Report Types & Color Schemes
           supabase
@@ -284,6 +335,36 @@ export default function DashboardPage() {
             .order('started_at', { ascending: false })
             .limit(1)
             .maybeSingle(),
+
+          // 8b. Active Roll Call Session (status = 'in_progress')
+          supabase
+            .from('roll_call_sessions')
+            .select(
+              'id, session_time, frequency, conducted_by, present_count, total_stations, created_at, conductor:profiles!roll_call_sessions_conducted_by_fkey(full_name, position_title, role, avatar_url)'
+            )
+            .eq('status', 'in_progress')
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle(),
+
+          // 9. Configured Shift Schedules (for live shift name & rotation count)
+          supabase
+            .from('shift_schedules')
+            .select('id, name, start_time, end_time, sort_order')
+            .order('sort_order', { ascending: true }),
+
+          // 10. Today's Duty Roster Assignments (Duty, Rest Day & Travel Order)
+          supabase
+            .from('duty_roster_assignments')
+            .select('profile_id, shift_schedule_id, assignment_type')
+            .eq('duty_date', localTodayStr),
+
+          // 11. Today's Attendance & Any Unclosed Prior-Day Check-Ins
+          supabase
+            .from('duty_attendance_records')
+            .select('profile_id, duty_date, shift_schedule_id, status')
+            .or(`duty_date.eq.${localTodayStr},status.eq.checked_in`)
+            .order('duty_date', { ascending: false }),
         ]);
 
         const todayCount = todayLogsRes.count ?? 0;
@@ -301,9 +382,150 @@ export default function DashboardPage() {
         );
         const formattedStorage = formatBytes(totalBytes);
 
-        const activeUsers =
-          profilesRes.count ?? (profilesRes.data ? profilesRes.data.length : 1);
-        const safeTotalUsers = Math.max(activeUsers, 1);
+        // Compute Active Profiles & Roster Parity with /shifts
+        let deactList: string[] = [];
+        let delList: string[] = [];
+        try {
+          deactList = JSON.parse(localStorage.getItem('pdrrmo_deactivated_users') || '[]');
+          delList = JSON.parse(localStorage.getItem('pdrrmo_deleted_users') || '[]');
+        } catch {}
+
+        const rawProfiles = (profilesRes.data || []) as Array<{
+          id: string;
+          email?: string | null;
+          default_shift?: string | null;
+          is_active?: boolean | null;
+        }>;
+        const activeProfiles = rawProfiles.filter((p) => {
+          const isDel = delList.includes(p.id) || (p.email ? delList.includes(p.email) : false);
+          const isDeact = deactList.includes(p.id) || (p.email ? deactList.includes(p.email) : false);
+          return !isDel && !isDeact && p.is_active !== false;
+        });
+        const safeTotalUsers = Math.max(activeProfiles.length, 1);
+
+        const profileShiftById = new Map<string, string>();
+        for (const p of activeProfiles) {
+          if (p.default_shift) profileShiftById.set(p.id, p.default_shift);
+        }
+
+        // Compute Present, Absent & Rest Day Counts identically to /shifts
+        const schedulesList = (shiftSchedulesRes.data || []) as Array<{
+          id: string;
+          name: string;
+          start_time?: string | null;
+          end_time?: string | null;
+        }>;
+        const liveShift = getLiveShiftSchedule(schedulesList, today);
+
+        const todayRoster = (todayRosterRes.data || []) as Array<{
+          profile_id: string;
+          shift_schedule_id?: string | null;
+          assignment_type: 'duty' | 'rest' | 'travel';
+        }>;
+        const restIds = new Set<string>();
+        const travelIds = new Set<string>();
+        for (const r of todayRoster) {
+          if (r.assignment_type === 'rest') restIds.add(r.profile_id);
+          else if (r.assignment_type === 'travel') travelIds.add(r.profile_id);
+        }
+
+        const todayDutyAssigns = todayRoster.filter(
+          (a) => a.assignment_type === 'duty' && !restIds.has(a.profile_id)
+        );
+
+        let baseAssigns = todayDutyAssigns;
+        if (liveShift && baseAssigns.length > 0) {
+          const matchedAssigns = baseAssigns.filter((a) => {
+            if (a.shift_schedule_id === liveShift.id) return true;
+            if (!a.shift_schedule_id) {
+              const defShift = profileShiftById.get(a.profile_id);
+              return Boolean(
+                defShift && defShift.toLowerCase() === liveShift.name.toLowerCase()
+              );
+            }
+            return false;
+          });
+          if (matchedAssigns.length > 0) {
+            baseAssigns = matchedAssigns;
+          }
+        }
+
+        const liveShiftOfficerIds = new Set<string>();
+        if (baseAssigns.length > 0) {
+          for (const a of baseAssigns) liveShiftOfficerIds.add(a.profile_id);
+        } else {
+          for (const p of activeProfiles) {
+            if (!restIds.has(p.id)) liveShiftOfficerIds.add(p.id);
+          }
+        }
+        for (const tid of travelIds) liveShiftOfficerIds.add(tid);
+
+        const activeUserId = currentUserIdRef.current;
+        if (activeUserId && !restIds.has(activeUserId)) {
+          liveShiftOfficerIds.add(activeUserId);
+        }
+
+        const attRows = (todayAttendanceRes.data || []) as Array<{
+          profile_id: string;
+          duty_date: string;
+          shift_schedule_id?: string | null;
+          status: string;
+        }>;
+        for (const att of attRows) {
+          const isOpenPrior = att.status === 'checked_in' && att.duty_date < localTodayStr;
+          const isTodayActive = att.duty_date === localTodayStr && !restIds.has(att.profile_id);
+          if (isOpenPrior || isTodayActive) {
+            liveShiftOfficerIds.add(att.profile_id);
+          }
+        }
+
+        let presentOfficersCount = 0;
+        let absentOfficersCount = 0;
+
+        for (const officerId of liveShiftOfficerIds) {
+          const todayRec = attRows.find(
+            (r) => r.profile_id === officerId && r.duty_date === localTodayStr
+          );
+          let activeAtt = todayRec ?? null;
+          if (
+            todayRec &&
+            todayRec.status === 'checked_out' &&
+            liveShift &&
+            todayRec.shift_schedule_id &&
+            todayRec.shift_schedule_id !== liveShift.id &&
+            todayDutyAssigns.some(
+              (a) => a.profile_id === officerId && a.shift_schedule_id === liveShift.id
+            )
+          ) {
+            activeAtt = null;
+          }
+          if (!activeAtt) {
+            activeAtt =
+              attRows.find(
+                (r) =>
+                  r.profile_id === officerId &&
+                  r.status === 'checked_in' &&
+                  r.duty_date < localTodayStr
+              ) ?? null;
+          }
+
+          if (activeAtt && activeAtt.status === 'checked_in' && activeAtt.duty_date < localTodayStr) {
+            presentOfficersCount++;
+          } else if (travelIds.has(officerId)) {
+            presentOfficersCount++;
+          } else if (activeAtt) {
+            if (activeAtt.status === 'checked_in') presentOfficersCount++;
+          } else {
+            absentOfficersCount++;
+          }
+        }
+
+        const nextShiftSummary: ShiftSummaryMetrics = {
+          presentOfficersCount,
+          absentOfficersCount,
+          restDayOfficersCount: restIds.size,
+          liveShiftName: liveShift?.name ?? null,
+        };
 
         // Process Active Shift (prefer embedded join, fallback query only if missing)
         let nextActiveShift: ActiveShiftInfo | null = null;
@@ -351,6 +573,53 @@ export default function DashboardPage() {
           };
         }
 
+        // Process Active Roll Call Session
+        let nextActiveRollCall: ActiveRollCallInfo | null = null;
+        const rcData = activeRollCallRes.data as ActiveRollCallQueryRow | null;
+
+        if (rcData) {
+          let conductorName = 'Net Controller';
+          let conductorRole = 'Radio Net Controller';
+          let conductorAvatar: string | null = null;
+
+          const joinedConductor = rcData.conductor;
+          let condProf: LeadOfficerJoinedRow | null = Array.isArray(joinedConductor)
+            ? joinedConductor[0] ?? null
+            : joinedConductor ?? null;
+
+          if (!condProf && rcData.conducted_by) {
+            const { data: fallbackCond } = await supabase
+              .from('profiles')
+              .select('full_name, position_title, role, avatar_url')
+              .eq('id', rcData.conducted_by)
+              .maybeSingle();
+            condProf = fallbackCond as LeadOfficerJoinedRow | null;
+          }
+
+          if (condProf) {
+            conductorName = condProf.full_name || conductorName;
+            conductorRole =
+              condProf.position_title ||
+              (condProf.role === 'admin'
+                ? 'System Administrator'
+                : 'Net Controller');
+            conductorAvatar = condProf.avatar_url || null;
+          }
+
+          nextActiveRollCall = {
+            id: rcData.id,
+            conductor_name: conductorName,
+            conductor_role: conductorRole,
+            conductor_avatar: conductorAvatar,
+            session_time: rcData.session_time,
+            frequency: rcData.frequency,
+            present_count: Number(rcData.present_count ?? 0),
+            total_stations: Number(rcData.total_stations ?? 53),
+            started_at: rcData.created_at,
+            status: 'in_progress',
+          };
+        }
+
         const nextReportTypes = (reportTypesRes.data || []) as ReportTypeRow[];
         const nextAllLogs = (recentLogsRes.data || []) as ShiftLogRow[];
         const nextRollCall = (rollCallRes.data || []) as RollCallSessionRow[];
@@ -361,7 +630,9 @@ export default function DashboardPage() {
           totalFiles,
           totalBytes,
           totalUsers: safeTotalUsers,
+          shiftSummary: nextShiftSummary,
           activeShift: nextActiveShift,
+          activeRollCall: nextActiveRollCall,
           recentLogs: nextAllLogs,
           reportTypes: nextReportTypes,
           rollCallSessions: nextRollCall,
@@ -383,7 +654,9 @@ export default function DashboardPage() {
           totalFilesCount: totalFiles,
           totalStorageStr: formattedStorage,
           totalUsersCount: safeTotalUsers,
+          shiftSummary: nextShiftSummary,
           activeShift: nextActiveShift,
+          activeRollCall: nextActiveRollCall,
           allLogs: nextAllLogs,
           reportTypes: nextReportTypes,
           rollCallSessions: nextRollCall,
@@ -402,7 +675,9 @@ export default function DashboardPage() {
         setTotalFilesCount(totalFiles);
         setTotalStorageStr(formattedStorage);
         setTotalUsersCount(safeTotalUsers);
+        setShiftSummary(nextShiftSummary);
         setActiveShift(nextActiveShift);
+        setActiveRollCall(nextActiveRollCall);
         setReportTypes(nextReportTypes);
         setAllLogs(nextAllLogs);
         setRollCallSessions(nextRollCall);
@@ -473,6 +748,21 @@ export default function DashboardPage() {
         { event: 'DELETE', schema: 'public', table: 'profiles' },
         scheduleBackgroundRefresh
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'duty_attendance_records' },
+        scheduleBackgroundRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'duty_roster_assignments' },
+        scheduleBackgroundRefresh
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'shift_schedules' },
+        scheduleBackgroundRefresh
+      )
       .on('broadcast', { event: 'shift_logs_updated' }, scheduleBackgroundRefresh)
       .on('broadcast', { event: 'shift_state_updated' }, scheduleBackgroundRefresh)
       .subscribe();
@@ -490,9 +780,24 @@ export default function DashboardPage() {
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
+    let syncBc: BroadcastChannel | null = null;
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      syncBc = new BroadcastChannel('pdrrmo_sync_channel');
+      syncBc.onmessage = (event) => {
+        if (
+          event.data === 'roll_call_updated' ||
+          event.data === 'shift_state_updated' ||
+          event.data === 'archives_updated'
+        ) {
+          scheduleBackgroundRefresh();
+        }
+      };
+    }
+
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       void supabase.removeChannel(channel);
+      if (syncBc) syncBc.close();
       clearInterval(syncInterval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
@@ -525,7 +830,12 @@ export default function DashboardPage() {
               transition={animateInitialMount ? { duration: 0.3 } : { duration: 0 }}
               className="space-y-6"
             >
-              <ActiveShiftBanner activeShift={activeShift} />
+              <EocProgressBanner />
+
+              <ActiveShiftBanner
+                activeShift={activeShift}
+                activeRollCall={activeRollCall}
+              />
 
               <DashboardSummarySection
                 todayLogsCount={todayLogsCount}
@@ -535,6 +845,7 @@ export default function DashboardPage() {
                 totalFilesCount={totalFilesCount}
                 totalStorageStr={totalStorageStr}
                 totalUsersCount={totalUsersCount}
+                shiftSummary={shiftSummary}
               />
 
               <section className="grid grid-cols-1 lg:grid-cols-3 gap-6">

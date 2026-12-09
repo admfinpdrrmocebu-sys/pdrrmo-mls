@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import {
   Archive,
+  BookUser,
   Calendar,
   Drone,
   FileText,
@@ -15,6 +16,7 @@ import {
   Projector,
   Radio,
   Settings as SettingsIcon,
+  Siren,
   Users,
   X,
 } from 'lucide-react';
@@ -47,6 +49,8 @@ const screenList: ScreenPermissionConfig[] = [
     icon: MapIcon,
     allowedLevels: ['View Only', 'None'] as const,
   },
+  { name: 'Contact Directory', icon: BookUser },
+  { name: 'EOC Management', icon: Siren },
 ];
 
 function buildInitialPermissions(
@@ -66,6 +70,8 @@ function buildInitialPermissions(
       'Screen Projector': 'View Only',
       'Drone Stream': 'View Only',
       'Hazard Map': 'View Only',
+      'Contact Directory': 'View Only',
+      'EOC Management': 'View Only',
     };
   }
 
@@ -86,6 +92,8 @@ function buildInitialPermissions(
     'Screen Projector': isRoleAdmin ? 'Full Access' : 'View Only',
     'Drone Stream': isRoleAdmin ? 'Full Access' : 'View Only',
     'Hazard Map': 'View Only',
+    'Contact Directory': isRoleAdmin ? 'Full Access' : 'View Only',
+    'EOC Management': isRoleAdmin ? 'Full Access' : 'View Only',
   };
 
   if (Array.isArray(editingRole.permissions)) {

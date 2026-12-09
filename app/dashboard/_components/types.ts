@@ -2,6 +2,26 @@ import { format } from 'date-fns';
 
 export type DashboardTimeRange = 'Last 24 Hours' | 'Last 7 Days' | 'Last 30 Days';
 
+export interface ShiftSummaryMetrics {
+  presentOfficersCount: number;
+  absentOfficersCount: number;
+  restDayOfficersCount: number;
+  liveShiftName: string | null;
+}
+
+export interface ActiveRollCallInfo {
+  id: string;
+  conductor_name: string;
+  conductor_role?: string;
+  conductor_avatar?: string | null;
+  session_time?: string | null;
+  frequency?: string | null;
+  present_count: number;
+  total_stations: number;
+  started_at: string;
+  status: 'in_progress' | 'inactive';
+}
+
 export interface ActiveShiftInfo {
   id: string;
   shift_label: string;
@@ -134,4 +154,47 @@ export function formatShiftStartTime(startedAt?: string | null, startTime?: stri
     return startTime;
   }
   return 'Recently';
+}
+
+function parseScheduleTimeParts(
+  timeStr?: string | null
+): { hours: number; minutes: number } | null {
+  if (!timeStr) return null;
+  const trimmed = timeStr.trim();
+  const match = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/i);
+  if (!match) return null;
+  let hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const meridiem = match[3]?.toUpperCase();
+  if (isNaN(hours) || isNaN(minutes) || minutes < 0 || minutes > 59) return null;
+  if (!meridiem && hours === 24 && minutes === 0) return { hours: 0, minutes: 0 };
+  if (meridiem === 'PM' && hours < 12) hours += 12;
+  else if (meridiem === 'AM' && hours === 12) hours = 0;
+  if (hours < 0 || hours > 23) return null;
+  return { hours, minutes };
+}
+
+export function getLiveShiftSchedule<
+  T extends { id: string; name: string; start_time?: string | null; end_time?: string | null },
+>(schedules: T[], now: Date = new Date()): T | null {
+  if (!schedules || schedules.length === 0) return null;
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+
+  for (const s of schedules) {
+    const startParts = parseScheduleTimeParts(s.start_time);
+    const endParts = parseScheduleTimeParts(s.end_time);
+    if (!startParts || !endParts) continue;
+    const startM = startParts.hours * 60 + startParts.minutes;
+    const endM = endParts.hours * 60 + endParts.minutes;
+
+    if (startM < endM) {
+      if (currentMinutes >= startM && currentMinutes < endM) return s;
+    } else if (startM > endM) {
+      if (currentMinutes >= startM || currentMinutes < endM) return s;
+    } else {
+      return s;
+    }
+  }
+
+  return schedules[0] ?? null;
 }

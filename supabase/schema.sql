@@ -86,6 +86,9 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     full_name TEXT NOT NULL,
     email TEXT UNIQUE NOT NULL,
     position_title TEXT NOT NULL DEFAULT 'Monitoring Officer',
+    work_position TEXT,
+    mobile_number TEXT,
+    secondary_mobile_number TEXT,
     role user_role_type NOT NULL DEFAULT 'monitoring',
     division TEXT NOT NULL DEFAULT 'Provincial Disaster Risk Reduction Management Office',
     avatar_url TEXT,
@@ -100,6 +103,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 
 CREATE INDEX IF NOT EXISTS idx_profiles_role ON public.profiles(role);
 CREATE INDEX IF NOT EXISTS idx_profiles_email ON public.profiles(email);
+CREATE INDEX IF NOT EXISTS idx_profiles_mobile_number ON public.profiles(mobile_number) WHERE mobile_number IS NOT NULL;
 
 -- -----------------------------------------------------------------------------
 -- Table 2: INVITATIONS (Admin invitations)
@@ -534,6 +538,81 @@ CREATE INDEX IF NOT EXISTS idx_password_reset_otps_email ON public.password_rese
 CREATE INDEX IF NOT EXISTS idx_password_reset_otps_reset_token ON public.password_reset_otps(reset_token);
 CREATE INDEX IF NOT EXISTS idx_password_reset_otps_expires_at ON public.password_reset_otps(expires_at);
 
+-- -----------------------------------------------------------------------------
+-- Table 22: LGU CONTACTS (DRRM & Provincial LGU Contacts)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.lgu_contacts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    municipality_city TEXT NOT NULL,
+    contact_person TEXT NOT NULL,
+    contact_number TEXT NOT NULL,
+    secondary_contact_number TEXT,
+    email TEXT,
+    created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    created_by_name TEXT,
+    updated_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    updated_by_name TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_lgu_contacts_municipality ON public.lgu_contacts(municipality_city);
+CREATE INDEX IF NOT EXISTS idx_lgu_contacts_contact_person ON public.lgu_contacts(contact_person);
+CREATE INDEX IF NOT EXISTS idx_lgu_contacts_created_at ON public.lgu_contacts(created_at DESC);
+
+-- -----------------------------------------------------------------------------
+-- Table 23: AFFILIATED CONTACTS (Connected Agencies / Companies / Divisions)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.affiliated_contacts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    company_division TEXT NOT NULL,
+    contact_person TEXT NOT NULL,
+    contact_number TEXT NOT NULL,
+    secondary_contact_number TEXT,
+    email TEXT,
+    created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    created_by_name TEXT,
+    updated_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    updated_by_name TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_affiliated_contacts_company ON public.affiliated_contacts(company_division);
+CREATE INDEX IF NOT EXISTS idx_affiliated_contacts_contact_person ON public.affiliated_contacts(contact_person);
+CREATE INDEX IF NOT EXISTS idx_affiliated_contacts_created_at ON public.affiliated_contacts(created_at DESC);
+
+-- -----------------------------------------------------------------------------
+-- Table 24: EOC ACTIVATIONS (Emergency Operation Command Activation Control)
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.eoc_activations (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    stage TEXT NOT NULL DEFAULT 'active' CHECK (stage IN ('active', 'post_disaster', 'deactivated')),
+    disaster_type TEXT NOT NULL,
+    details_message TEXT NOT NULL,
+    activated_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    activated_by_name TEXT NOT NULL,
+    activated_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    activated_time TEXT NOT NULL,
+    activated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    ended_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    ended_by_name TEXT,
+    ended_at TIMESTAMPTZ,
+    deactivated_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    deactivated_by_name TEXT,
+    deactivated_at TIMESTAMPTZ,
+    activation_announcement_id UUID REFERENCES public.announcements(id) ON DELETE SET NULL,
+    post_disaster_announcement_id UUID REFERENCES public.announcements(id) ON DELETE SET NULL,
+    deactivation_announcement_id UUID REFERENCES public.announcements(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_eoc_activations_single_active ON public.eoc_activations(is_active) WHERE is_active = true;
+CREATE INDEX IF NOT EXISTS idx_eoc_activations_activated_at ON public.eoc_activations(activated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_eoc_activations_stage ON public.eoc_activations(stage);
+
 -- =============================================================================
 -- 4. ATTACH UPDATED_AT TRIGGERS
 -- =============================================================================
@@ -617,6 +696,15 @@ CREATE TRIGGER trigger_drone_streams_updated_at BEFORE UPDATE ON public.drone_st
 DROP TRIGGER IF EXISTS trigger_password_reset_otps_updated_at ON public.password_reset_otps;
 CREATE TRIGGER trigger_password_reset_otps_updated_at BEFORE UPDATE ON public.password_reset_otps FOR EACH ROW EXECUTE FUNCTION public.handle_updated_at();
 
+DROP TRIGGER IF EXISTS trigger_lgu_contacts_updated_at ON public.lgu_contacts;
+CREATE TRIGGER trigger_lgu_contacts_updated_at BEFORE UPDATE ON public.lgu_contacts FOR EACH ROW EXECUTE FUNCTION public.handle_updated_at();
+
+DROP TRIGGER IF EXISTS trigger_affiliated_contacts_updated_at ON public.affiliated_contacts;
+CREATE TRIGGER trigger_affiliated_contacts_updated_at BEFORE UPDATE ON public.affiliated_contacts FOR EACH ROW EXECUTE FUNCTION public.handle_updated_at();
+
+DROP TRIGGER IF EXISTS trigger_eoc_activations_updated_at ON public.eoc_activations;
+CREATE TRIGGER trigger_eoc_activations_updated_at BEFORE UPDATE ON public.eoc_activations FOR EACH ROW EXECUTE FUNCTION public.handle_updated_at();
+
 -- =============================================================================
 -- 5. AUTH USER AUTO-CREATION TRIGGER
 -- =============================================================================
@@ -639,6 +727,9 @@ BEGIN
             position_title,
             role,
             default_shift,
+            work_position,
+            mobile_number,
+            secondary_mobile_number,
             is_active
         ) VALUES (
             NEW.id,
@@ -647,6 +738,9 @@ BEGIN
             invitation_record.position_title,
             invitation_record.role,
             invitation_record.default_shift,
+            NULLIF(TRIM(NEW.raw_user_meta_data->>'work_position'), ''),
+            NULLIF(TRIM(NEW.raw_user_meta_data->>'mobile_number'), ''),
+            NULLIF(TRIM(NEW.raw_user_meta_data->>'secondary_mobile_number'), ''),
             true
         );
 
@@ -660,6 +754,9 @@ BEGIN
             email,
             position_title,
             role,
+            work_position,
+            mobile_number,
+            secondary_mobile_number,
             is_active
         ) VALUES (
             NEW.id,
@@ -667,6 +764,9 @@ BEGIN
             NEW.email,
             COALESCE(NEW.raw_user_meta_data->>'position', 'Monitoring Officer'),
             'monitoring',
+            NULLIF(TRIM(NEW.raw_user_meta_data->>'work_position'), ''),
+            NULLIF(TRIM(NEW.raw_user_meta_data->>'mobile_number'), ''),
+            NULLIF(TRIM(NEW.raw_user_meta_data->>'secondary_mobile_number'), ''),
             true
         );
     END IF;
@@ -866,6 +966,80 @@ CREATE POLICY "Allow authenticated read drone_streams" ON public.drone_streams F
 DROP POLICY IF EXISTS "Allow authenticated manage drone_streams" ON public.drone_streams;
 CREATE POLICY "Allow authenticated manage drone_streams" ON public.drone_streams FOR ALL TO authenticated USING (true) WITH CHECK (true);
 
+-- Contact Directory: Authenticated users can read; Full Access RBAC required to manage
+CREATE OR REPLACE FUNCTION public.can_write_contact_directory()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.profiles p
+        LEFT JOIN public.access_roles ar
+          ON lower(ar.code) = lower(p.role::text)
+          OR lower(ar.name) = lower(COALESCE(p.position_title, ''))
+        WHERE p.id = auth.uid()
+          AND (
+            p.role = 'admin'::public.user_role_type
+            OR EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements(COALESCE(ar.permissions, '[]'::jsonb)) elem
+              WHERE lower(elem->>'screen') = 'contact directory'
+                AND elem->>'level' = 'Full Access'
+            )
+          )
+    );
+$$;
+
+ALTER TABLE public.lgu_contacts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.affiliated_contacts ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow authenticated read lgu_contacts" ON public.lgu_contacts;
+CREATE POLICY "Allow authenticated read lgu_contacts" ON public.lgu_contacts FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS "Allow full access manage lgu_contacts" ON public.lgu_contacts;
+CREATE POLICY "Allow full access manage lgu_contacts" ON public.lgu_contacts FOR ALL TO authenticated USING (public.can_write_contact_directory()) WITH CHECK (public.can_write_contact_directory());
+
+DROP POLICY IF EXISTS "Allow authenticated read affiliated_contacts" ON public.affiliated_contacts;
+CREATE POLICY "Allow authenticated read affiliated_contacts" ON public.affiliated_contacts FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS "Allow full access manage affiliated_contacts" ON public.affiliated_contacts;
+CREATE POLICY "Allow full access manage affiliated_contacts" ON public.affiliated_contacts FOR ALL TO authenticated USING (public.can_write_contact_directory()) WITH CHECK (public.can_write_contact_directory());
+
+-- EOC Activations: Authenticated users can read; Settings Full Access required to manage
+CREATE OR REPLACE FUNCTION public.can_manage_eoc_activation()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.profiles p
+        LEFT JOIN public.access_roles ar
+          ON lower(ar.code) = lower(p.role::text)
+          OR lower(ar.name) = lower(COALESCE(p.position_title, ''))
+        WHERE p.id = auth.uid()
+          AND (
+            p.role = 'admin'::public.user_role_type
+            OR EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements(COALESCE(ar.permissions, '[]'::jsonb)) elem
+              WHERE lower(elem->>'screen') = 'settings'
+                AND elem->>'level' = 'Full Access'
+            )
+          )
+    );
+$$;
+
+ALTER TABLE public.eoc_activations ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow authenticated read eoc_activations" ON public.eoc_activations;
+CREATE POLICY "Allow authenticated read eoc_activations" ON public.eoc_activations FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS "Allow settings full access manage eoc_activations" ON public.eoc_activations;
+CREATE POLICY "Allow settings full access manage eoc_activations" ON public.eoc_activations FOR ALL TO authenticated USING (public.can_manage_eoc_activation()) WITH CHECK (public.can_manage_eoc_activation());
+
 -- =============================================================================
 -- 8. STORAGE BUCKET SIMPLE RLS POLICIES
 -- =============================================================================
@@ -921,6 +1095,9 @@ ALTER PUBLICATION supabase_realtime ADD TABLE public.duty_attendance_records;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.affiliated_apps;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.projector_screens;
 ALTER PUBLICATION supabase_realtime ADD TABLE public.drone_streams;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.lgu_contacts;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.affiliated_contacts;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.eoc_activations;
 
 
 

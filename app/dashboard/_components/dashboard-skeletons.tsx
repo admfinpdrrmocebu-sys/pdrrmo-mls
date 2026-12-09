@@ -6,23 +6,29 @@ import { Skeleton } from '@/components/skeleton';
 export function DashboardSummarySkeleton() {
   return (
     <div className="space-y-6">
-      {/* Full-width Shift Status Card Skeleton */}
-      <div className="w-full bg-white rounded-2xl sm:rounded-[1.75rem] p-4 sm:p-5 border border-[#E2E8F0] shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <Skeleton variant="circular" className="w-12 h-12 rounded-full" />
-          <div className="space-y-1.5">
-            <Skeleton variant="rounded" className="h-4 w-36" />
-            <Skeleton variant="rounded" className="h-3 w-48" />
+      {/* Side-by-side Shift & Roll Call Status Card Skeletons */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {[1, 2].map((i) => (
+          <div
+            key={i}
+            className="w-full bg-white rounded-2xl sm:rounded-[1.75rem] p-4 sm:p-5 border border-[#E2E8F0] shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div className="flex items-center gap-3.5">
+              <Skeleton variant="circular" className="w-12 h-12 rounded-full" />
+              <div className="space-y-1.5">
+                <Skeleton variant="rounded" className="h-4 w-36" />
+                <Skeleton variant="rounded" className="h-3 w-48" />
+              </div>
+            </div>
+            <div className="flex items-center justify-end">
+              <Skeleton variant="rounded" className="h-5 w-24" />
+            </div>
           </div>
-        </div>
-        <div className="flex items-center gap-4">
-          <Skeleton variant="pill" className="h-7 w-28" />
-          <Skeleton variant="rounded" className="h-5 w-24" />
-        </div>
+        ))}
       </div>
 
       <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        {[1, 2, 3].map((i) => (
+        {[1, 2, 3, 4, 5, 6].map((i) => (
           <div
             key={i}
             className="relative bg-white rounded-[1.75rem] p-6 sm:p-7 border border-[#E2E8F0] shadow-sm flex flex-col justify-between overflow-hidden"

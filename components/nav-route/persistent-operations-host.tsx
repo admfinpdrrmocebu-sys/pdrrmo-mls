@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
+import { LAST_NON_DRONE_ROUTE_KEY } from '@/app/drone-stream/_components/floating-overlay-constants';
 
 const DroneStreamPage = dynamic(() => import('@/app/drone-stream/page'), { ssr: false });
 const ScreenProjectorPage = dynamic(() => import('@/app/screen-projector/page'), { ssr: false });
@@ -74,6 +75,17 @@ export function PersistentOperationsHost({ children }: PersistentOperationsHostP
       });
     }
   }, [activePersistentRoute]);
+
+  // Remember the last non-drone screen so the Drone Stream "Float Overlay" action
+  // can minimize the console and return the operator to where they came from.
+  useEffect(() => {
+    if (!pathname || activePersistentRoute === '/drone-stream') return;
+    try {
+      sessionStorage.setItem(LAST_NON_DRONE_ROUTE_KEY, pathname);
+    } catch {
+      // Ignore storage access errors (privacy mode, quota, etc.)
+    }
+  }, [pathname, activePersistentRoute]);
 
   const isCurrentRoutePersistent = Boolean(activePersistentRoute);
 

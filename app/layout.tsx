@@ -2,10 +2,11 @@ import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
 import { Hanken_Grotesk, Inter } from "next/font/google";
 import type { User } from "@supabase/supabase-js";
-import { ScreenBackground, NetworkStatusBanner } from "@/components/layout";
+import { ScreenBackground, NetworkStatusBanner, IncompleteProfileModal } from "@/components/layout";
 import { AuthProvider, type UserProfile } from "@/lib/auth/auth-context";
 import type { RoleDefinition, RolePermission } from "@/lib/auth/rbac";
 import { PushNotificationProvider } from "@/lib/push/push-context";
+import { EocProvider } from "@/lib/eoc/eoc-context";
 import { ThemeProvider, THEME_COOKIE_NAME, type ThemeMode } from "@/lib/theme/theme-context";
 import { PersistentOperationsHost } from "@/components/nav-route/persistent-operations-host";
 import { createClient } from "@/lib/supabase/server";
@@ -140,6 +141,17 @@ async function loadInitialServerAuth(
           position_title:
             profileData.position_title ||
             (typeof meta.position === "string" ? meta.position : "Monitoring Officer"),
+          work_position:
+            profileData.work_position ??
+            (typeof meta.work_position === "string" ? meta.work_position : null),
+          mobile_number:
+            profileData.mobile_number ??
+            (typeof meta.mobile_number === "string" ? meta.mobile_number : null),
+          secondary_mobile_number:
+            profileData.secondary_mobile_number ??
+            (typeof meta.secondary_mobile_number === "string"
+              ? meta.secondary_mobile_number
+              : null),
           role: profileData.role || (typeof meta.role === "string" ? meta.role : "monitoring"),
           division:
             profileData.division ||
@@ -222,12 +234,15 @@ export default async function RootLayout({
               initialProfile={initialProfile}
               initialRoles={initialRoles}
             >
-              <PushNotificationProvider>
-                <NetworkStatusBanner />
-                <PersistentOperationsHost>
-                  {children}
-                </PersistentOperationsHost>
-              </PushNotificationProvider>
+              <EocProvider>
+                <PushNotificationProvider>
+                  <NetworkStatusBanner />
+                  <IncompleteProfileModal />
+                  <PersistentOperationsHost>
+                    {children}
+                  </PersistentOperationsHost>
+                </PushNotificationProvider>
+              </EocProvider>
             </AuthProvider>
           </ScreenBackground>
         </ThemeProvider>

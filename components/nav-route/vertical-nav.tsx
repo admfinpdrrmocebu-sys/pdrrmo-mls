@@ -10,6 +10,7 @@ import {
   Users,
   Archive,
   CalendarDays,
+  BookUser,
   LogOut,
   Menu,
   X,
@@ -24,9 +25,11 @@ import {
   BellRing,
   BellOff,
   Loader2,
+  Siren,
 } from 'lucide-react';
 import { twMerge } from 'tailwind-merge';
 import { useAuth } from '@/lib/auth';
+import { useEoc } from '@/lib/eoc/eoc-context';
 import { useTheme } from '@/lib/theme';
 import { usePushNotifications } from '@/lib/push/push-context';
 
@@ -43,6 +46,7 @@ export const defaultNavItems: NavItemDef[] = [
   { label: 'Roll Call', href: '/roll-call', icon: Radio },
   { label: 'Attendance & Schedule', href: '/shifts', icon: CalendarDays },
   { label: 'Users', href: '/users', icon: Users },
+  { label: 'Contact Directory', href: '/contact-directory', icon: BookUser },
   { label: 'Archives', href: '/archives', icon: Archive },
   { label: 'Affiliated Apps', href: '/affiliated-apps', icon: LayoutGrid },
   { label: 'Screen Projector', href: '/screen-projector', icon: Projector },
@@ -81,6 +85,7 @@ export function VerticalNav({
   const setIsMobileOpen = (open: boolean) =>
     setOpenMobilePathname(open ? pathname : null);
   const { profile, currentRole, signOut, canAccess } = useAuth();
+  const { isEocActive, isPostDisaster } = useEoc();
   const { isDark, toggleTheme } = useTheme();
   const {
     isPushSupported,
@@ -144,8 +149,22 @@ export function VerticalNav({
         isOnline: true,
       };
 
-  // Filter navigation items by active officer's clearance
-  const accessibleItems = items.filter(
+  // Conditionally inject EOC Management right below Dashboard when EOC is open
+  // (Stage 1: LIVE, Stage 2: POST; hidden once Stage 3: Fully Deactivated)
+  const effectiveItems = React.useMemo(() => {
+    if (!isEocActive) return items;
+    if (items.some((item) => item.href === '/eoc-management')) return items;
+    const eocItem: NavItemDef = {
+      label: 'EOC Management',
+      href: '/eoc-management',
+      icon: Siren,
+      badge: isPostDisaster ? 'POST' : 'LIVE',
+    };
+    return items.length > 0 ? [items[0], eocItem, ...items.slice(1)] : [eocItem];
+  }, [items, isEocActive, isPostDisaster]);
+
+  // Filter navigation items by active officer's clearance (RBAC)
+  const accessibleItems = effectiveItems.filter(
     (item) => canAccess(item.label) || canAccess(item.href)
   );
 
@@ -246,7 +265,16 @@ export function VerticalNav({
                 </span>
 
                 {item.badge !== undefined && isHovered && (
-                  <span className="ml-auto text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#004AC6] text-white">
+                  <span
+                    className={twMerge(
+                      'ml-auto text-[10px] font-bold px-2 py-0.5 rounded-full text-white',
+                      item.badge === 'POST'
+                        ? 'bg-amber-500'
+                        : item.badge === 'LIVE'
+                        ? 'bg-rose-600'
+                        : 'bg-[#004AC6]'
+                    )}
+                  >
                     {item.badge}
                   </span>
                 )}

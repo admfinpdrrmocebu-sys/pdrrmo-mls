@@ -26,10 +26,16 @@ import {
   SlidersHorizontal,
   Scan,
   MoreVertical,
+  PictureInPicture2,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { AppLayoutShell } from '@/components/nav-route';
+import { FloatingDroneOverlay } from './_components/floating-drone-overlay';
+import {
+  DEFAULT_FLOAT_RETURN_ROUTE,
+  LAST_NON_DRONE_ROUTE_KEY,
+} from './_components/floating-overlay-constants';
 import { getCachedDroneStreams, setCachedDroneStreams } from '@/lib/cache/screen-data-cache';
 import { useAuth } from '@/lib/auth';
 import { useTheme } from '@/lib/theme';
@@ -110,6 +116,7 @@ interface DroneVideoTileProps {
   isPageActive?: boolean;
   onQualityModePersist: (streamId: string, mode: StreamQualityMode) => void;
   onLiveStateChange: (streamId: string, isLive: boolean) => void;
+  onMediaStreamChange?: (streamId: string, mediaStream: MediaStream | null) => void;
   onToggleFocus: (stream: DroneStreamItem) => void;
   onEdit: (stream: DroneStreamItem) => void;
   onDelete: (stream: DroneStreamItem) => void;
@@ -135,6 +142,7 @@ function DroneVideoTile({
   isPageActive = true,
   onQualityModePersist,
   onLiveStateChange,
+  onMediaStreamChange,
   onToggleFocus,
   onEdit,
   onDelete,
@@ -237,6 +245,22 @@ function DroneVideoTile({
     () => resolveTierUrl(activeTier, tierUrls),
     [activeTier, tierUrls]
   );
+
+  // Share the live inbound MediaStream with the parent so the Floating Overlay can
+  // mirror it on its own <video> sink (zero extra WHEP negotiation / RTCPeerConnection).
+  useEffect(() => {
+    if (!onMediaStreamChange) return;
+    const el = videoRef.current;
+    const liveStream =
+      status === 'live' && el && el.srcObject instanceof MediaStream ? el.srcObject : null;
+    onMediaStreamChange(stream.id, liveStream);
+  }, [stream.id, status, resolvedTarget.url, onMediaStreamChange]);
+
+  useEffect(() => {
+    return () => {
+      onMediaStreamChange?.(stream.id, null);
+    };
+  }, [stream.id, onMediaStreamChange]);
 
   // Establish WebRTC WHEP connection & attach getStats() poller
   useEffect(() => {
@@ -1129,7 +1153,12 @@ export default function DroneStreamPage() {
   const gridContainerRef = useRef<HTMLDivElement>(null);
 
   const pathname = usePathname();
+  const router = useRouter();
   const isPageActive = pathname === '/drone-stream' || pathname?.startsWith('/drone-stream/');
+
+  // Floating Overlay (Picture-in-Picture) mode — persists across screen switches
+  const [isFloatingOverlay, setIsFloatingOverlay] = useState(false);
+  const [mediaStreams, setMediaStreams] = useState<Record<string, MediaStream | null>>({});
 
   // Stream list state (hydrated synchronously from in-memory cache)
   const initialCachedStreams = getCachedDroneStreams();
@@ -1381,6 +1410,55 @@ export default function DroneStreamPage() {
     () => streams.filter((s) => liveMap[s.id]).length,
     [streams, liveMap]
   );
+
+  // ---------------------------------------------------------------------------
+  // Floating Overlay (Picture-in-Picture) handlers
+  // ---------------------------------------------------------------------------
+  const handleMediaStreamChange = useCallback(
+    (streamId: string, mediaStream: MediaStream | null) => {
+      setMediaStreams((prev) => {
+        if ((prev[streamId] ?? null) === mediaStream) return prev;
+        return { ...prev, [streamId]: mediaStream };
+      });
+    },
+    []
+  );
+
+  const floatingOverlayStreams = useMemo(
+    () => orderedStreams.map((s) => ({ id: s.id, name: s.name })),
+    [orderedStreams]
+  );
+
+  const isFloatingActive = isFloatingOverlay && !isPageActive && floatingOverlayStreams.length > 0;
+
+  const handleFloatOverlay = useCallback(async () => {
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // Ignore fullscreen exit errors
+      }
+    }
+
+    setIsFloatingOverlay(true);
+
+    let target = DEFAULT_FLOAT_RETURN_ROUTE;
+    try {
+      const saved = sessionStorage.getItem(LAST_NON_DRONE_ROUTE_KEY);
+      if (saved && !saved.startsWith('/drone-stream')) target = saved;
+    } catch {
+      // Ignore storage access errors
+    }
+    router.push(target);
+  }, [router]);
+
+  const handleFloatingMaximize = useCallback(() => {
+    router.push('/drone-stream');
+  }, [router]);
+
+  const handleFloatingClose = useCallback(() => {
+    setIsFloatingOverlay(false);
+  }, []);
 
   // Fullscreen toggle
   const toggleFullscreen = async () => {
@@ -1813,6 +1891,27 @@ export default function DroneStreamPage() {
               </button>
             )}
 
+            {/* Float Overlay (Picture-in-Picture) Toggle */}
+            {streams.length > 0 && (
+              <button
+                type="button"
+                onClick={handleFloatOverlay}
+                title="Minimize to a floating overlay that stays visible while you switch screens"
+                className={`h-8 px-2 sm:px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  isFloatingOverlay
+                    ? isDark
+                      ? 'bg-[#004AC6]/20 border-[#004AC6]/60 text-sky-300 hover:bg-[#004AC6]/30'
+                      : 'bg-blue-50 border-blue-300 text-[#004AC6] hover:bg-blue-100'
+                    : isDark
+                      ? 'bg-[#0F172A] border-[#1E293B] text-slate-200 hover:bg-slate-800'
+                      : 'bg-slate-50 border-[#CBD5E1] text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <PictureInPicture2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden md:inline">Float Overlay</span>
+              </button>
+            )}
+
             {/* Global Fullscreen Toggle */}
             <button
               type="button"
@@ -1972,6 +2071,7 @@ export default function DroneStreamPage() {
                   isPageActive={isPageActive}
                   onQualityModePersist={handlePersistQualityMode}
                   onLiveStateChange={handleLiveStateChange}
+                  onMediaStreamChange={handleMediaStreamChange}
                   onToggleFocus={(item) =>
                     setFocusedStreamId((prev) => (prev === item.id ? null : item.id))
                   }
@@ -2256,6 +2356,18 @@ export default function DroneStreamPage() {
           )}
         </AnimatePresence>
       </div>
+      {/* Floating Picture-in-Picture overlay (portaled to document.body so it stays
+          visible while the console view is hidden on other screens) */}
+      {isFloatingActive && (
+        <FloatingDroneOverlay
+          streams={floatingOverlayStreams}
+          mediaStreams={mediaStreams}
+          liveMap={liveMap}
+          isDark={isDark}
+          onMaximize={handleFloatingMaximize}
+          onClose={handleFloatingClose}
+        />
+      )}
     </AppLayoutShell>
   );
 }

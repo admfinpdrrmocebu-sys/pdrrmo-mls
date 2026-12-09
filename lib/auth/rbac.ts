@@ -20,7 +20,9 @@ export type ScreenName =
   | 'Affiliated Apps'
   | 'Screen Projector'
   | 'Drone Stream'
-  | 'Hazard Map';
+  | 'Hazard Map'
+  | 'Contact Directory'
+  | 'EOC Management';
 
 export type PermissionLevel = 'Full Access' | 'View Only' | 'None';
 
@@ -53,6 +55,8 @@ export const ALL_SCREENS: ScreenName[] = [
   'Screen Projector',
   'Drone Stream',
   'Hazard Map',
+  'Contact Directory',
+  'EOC Management',
 ];
 
 /**
@@ -92,6 +96,12 @@ export const routeToScreenMap: Record<string, ScreenName> = {
   '/hazard-map': 'Hazard Map',
   'Hazard Map': 'Hazard Map',
   'hazard map': 'Hazard Map',
+  '/contact-directory': 'Contact Directory',
+  'Contact Directory': 'Contact Directory',
+  'contact directory': 'Contact Directory',
+  '/eoc-management': 'EOC Management',
+  'EOC Management': 'EOC Management',
+  'eoc management': 'EOC Management',
 };
 
 /**
@@ -119,6 +129,8 @@ export const defaultBuiltInRoles: RoleDefinition[] = [
       { screen: 'Screen Projector', level: 'Full Access' },
       { screen: 'Drone Stream', level: 'Full Access' },
       { screen: 'Hazard Map', level: 'View Only' },
+      { screen: 'Contact Directory', level: 'Full Access' },
+      { screen: 'EOC Management', level: 'Full Access' },
     ],
   },
   {
@@ -142,6 +154,8 @@ export const defaultBuiltInRoles: RoleDefinition[] = [
       { screen: 'Screen Projector', level: 'View Only' },
       { screen: 'Drone Stream', level: 'Full Access' },
       { screen: 'Hazard Map', level: 'View Only' },
+      { screen: 'Contact Directory', level: 'View Only' },
+      { screen: 'EOC Management', level: 'View Only' },
     ],
   },
   {
@@ -165,6 +179,8 @@ export const defaultBuiltInRoles: RoleDefinition[] = [
       { screen: 'Screen Projector', level: 'View Only' },
       { screen: 'Drone Stream', level: 'View Only' },
       { screen: 'Hazard Map', level: 'View Only' },
+      { screen: 'Contact Directory', level: 'View Only' },
+      { screen: 'EOC Management', level: 'View Only' },
     ],
   },
 ];
@@ -289,7 +305,12 @@ export function getPermissionForScreen(
     return 'View Only';
   }
 
-  if (screenName === 'Affiliated Apps' || screenName === 'Screen Projector') {
+  if (
+    screenName === 'Affiliated Apps' ||
+    screenName === 'Screen Projector' ||
+    screenName === 'Contact Directory' ||
+    screenName === 'EOC Management'
+  ) {
     return 'View Only';
   }
 
