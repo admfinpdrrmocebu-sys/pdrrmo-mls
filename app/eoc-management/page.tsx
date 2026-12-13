@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
@@ -22,96 +23,25 @@ import { AppLayoutShell } from '@/components/nav-route';
 import { ViewOnlyNotice } from '@/components/auth';
 import { useAuth } from '@/lib/auth';
 import { useTheme } from '@/lib/theme';
-
-type EocStatus = 'Ongoing' | 'Completed';
-type EocAlertCode = 'Code Red' | 'Code Blue' | 'Code White';
-
-interface StaticEocRecord {
-  id: string;
-  codeName: string;
-  type: string;
-  status: EocStatus;
-  alertCode: EocAlertCode;
-  activatedAt: string;
-  updatedAt: string;
-  activatedBy: string;
-}
-
-const STATIC_EOC_RECORDS: readonly StaticEocRecord[] = [
-  {
-    id: 'DIS-2026-0894',
-    codeName: 'EOC-2026-004 · Typhoon Carina',
-    type: 'Typhoon / Flood',
-    status: 'Ongoing',
-    alertCode: 'Code Red',
-    activatedAt: 'Oct 24, 2026 · 08:30 AM',
-    updatedAt: 'Oct 24, 2026 · 02:15 PM',
-    activatedBy: 'Capt. R. Garcia',
-  },
-  {
-    id: 'DIS-2026-0891',
-    codeName: 'EOC-2026-003 · Cebu Fault Quake',
-    type: 'Earthquake',
-    status: 'Ongoing',
-    alertCode: 'Code Blue',
-    activatedAt: 'Oct 22, 2026 · 04:12 AM',
-    updatedAt: 'Oct 24, 2026 · 11:00 AM',
-    activatedBy: 'Capt. R. Garcia',
-  },
-  {
-    id: 'DIS-2026-0885',
-    codeName: 'EOC-2026-002 · TD Aghon',
-    type: 'Tropical Cyclone',
-    status: 'Completed',
-    alertCode: 'Code White',
-    activatedAt: 'Oct 10, 2026 · 06:00 AM',
-    updatedAt: 'Oct 14, 2026 · 05:45 PM',
-    activatedBy: 'Lt. M. Villanueva',
-  },
-  {
-    id: 'DIS-2026-0872',
-    codeName: 'EOC-2026-001 · Coastal Surge',
-    type: 'Storm Surge',
-    status: 'Completed',
-    alertCode: 'Code Blue',
-    activatedAt: 'Sep 28, 2026 · 01:15 PM',
-    updatedAt: 'Sep 30, 2026 · 09:20 AM',
-    activatedBy: 'Capt. R. Garcia',
-  },
-];
-
-function getStatusBadgeClasses(status: EocStatus, isDark: boolean): string {
-  if (status === 'Ongoing') {
-    return isDark
-      ? 'bg-[#004AC6]/25 text-sky-300 border border-[#004AC6]/40'
-      : 'bg-[#dbe1ff] text-[#003ea8]';
-  }
-  return isDark
-    ? 'bg-slate-800 text-slate-300 border border-slate-700'
-    : 'bg-[#d4e3ff]/70 text-[#39485e]';
-}
-
-function getAlertBadgeClasses(alertCode: EocAlertCode, isDark: boolean): string {
-  if (alertCode === 'Code Red') {
-    return isDark
-      ? 'bg-rose-500/20 text-rose-300 border border-rose-500/35'
-      : 'bg-[#ffdad6] text-[#93000a]';
-  }
-  if (alertCode === 'Code Blue') {
-    return isDark
-      ? 'bg-blue-500/20 text-blue-300 border border-blue-500/35'
-      : 'bg-[#d4e3ff] text-[#00174b]';
-  }
-  return isDark
-    ? 'bg-slate-800 text-slate-300 border border-slate-700'
-    : 'bg-[#e2e2ec] text-[#191b23]';
-}
+import { useEocIcsStore } from '@/lib/eoc/eoc-ics-store';
+import { AddDisasterModal } from './_components/add-disaster-modal';
+import {
+  generateNextCodePrefix,
+  generateNextDisasterId,
+  getAlertBadgeClasses,
+  getStatusBadgeClasses,
+  type EocRecord,
+} from './_components/types';
 
 export default function EocManagementPage() {
-  const { canWrite, isViewOnly } = useAuth();
+  const { canWrite, isViewOnly, profile } = useAuth();
   const { isDark } = useTheme();
   const canManage = canWrite('EOC Management');
   const viewOnly = isViewOnly('EOC Management');
+
+  // Shared EOC & ICS Store (persisted across /eoc-management and /eoc-management/ics)
+  const { records, addDisaster, deleteDisaster } = useEocIcsStore();
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
   // Search (250ms debounced)
   const [searchQuery, setSearchQuery] = useState('');
@@ -119,12 +49,12 @@ export default function EocManagementPage() {
 
   // Portaled 3-dots menu & View Side Modal state
   const [openMenu, setOpenMenu] = useState<{
-    record: StaticEocRecord;
+    record: EocRecord;
     top: number;
     left: number;
   } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const [selectedRecord, setSelectedRecord] = useState<StaticEocRecord | null>(null);
+  const [selectedRecord, setSelectedRecord] = useState<EocRecord | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -169,8 +99,8 @@ export default function EocManagementPage() {
   }, [selectedRecord]);
 
   const filteredRecords = useMemo(() => {
-    if (!debouncedQuery) return STATIC_EOC_RECORDS;
-    return STATIC_EOC_RECORDS.filter(
+    if (!debouncedQuery) return records;
+    return records.filter(
       (r) =>
         r.codeName.toLowerCase().includes(debouncedQuery) ||
         r.type.toLowerCase().includes(debouncedQuery) ||
@@ -178,11 +108,35 @@ export default function EocManagementPage() {
         r.alertCode.toLowerCase().includes(debouncedQuery) ||
         r.id.toLowerCase().includes(debouncedQuery)
     );
-  }, [debouncedQuery]);
+  }, [records, debouncedQuery]);
+
+  const { totalCount, ongoingCount, completedCount } = useMemo(() => {
+    let ongoing = 0;
+    let completed = 0;
+    for (const r of records) {
+      if (r.status === 'Ongoing') ongoing += 1;
+      else completed += 1;
+    }
+    return {
+      totalCount: records.length,
+      ongoingCount: ongoing,
+      completedCount: completed,
+    };
+  }, [records]);
+
+  const nextDisasterId = useMemo(() => generateNextDisasterId(records), [records]);
+  const suggestedCodePrefix = useMemo(
+    () => generateNextCodePrefix(records),
+    [records]
+  );
+
+  const handleAddDisaster = (newRecord: EocRecord) => {
+    addDisaster(newRecord);
+  };
 
   const handleOpenRowMenu = (
     e: React.MouseEvent<HTMLButtonElement>,
-    record: StaticEocRecord
+    record: EocRecord
   ) => {
     e.stopPropagation();
     const rect = e.currentTarget.getBoundingClientRect();
@@ -258,7 +212,7 @@ export default function EocManagementPage() {
                   isDark ? 'text-white' : 'text-[#191b23]'
                 }`}
               >
-                24
+                {totalCount}
               </span>
               <span
                 className={`text-[11px] font-medium ${
@@ -312,7 +266,7 @@ export default function EocManagementPage() {
                   isDark ? 'text-sky-400' : 'text-[#003594]'
                 }`}
               >
-                3
+                {ongoingCount}
               </span>
               <span
                 className={`text-[11px] font-medium ${
@@ -354,7 +308,7 @@ export default function EocManagementPage() {
                   isDark ? 'text-white' : 'text-[#191b23]'
                 }`}
               >
-                21
+                {completedCount}
               </span>
               <span
                 className={`text-[11px] font-medium ${
@@ -427,8 +381,8 @@ export default function EocManagementPage() {
 
             {/* Right Toolbar Buttons */}
             <div className="flex items-center gap-3 flex-wrap">
-              <button
-                type="button"
+              <Link
+                href="/eoc-management/ics"
                 className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-full border text-sm font-medium transition-all duration-200 active:scale-95 cursor-pointer ${
                   isDark
                     ? 'border-[#1E293B] bg-slate-900 text-slate-200 hover:bg-slate-800'
@@ -437,11 +391,16 @@ export default function EocManagementPage() {
               >
                 <GitFork className="w-4 h-4" />
                 <span>ICS Structure</span>
-              </button>
+              </Link>
 
               {canManage && (
                 <button
                   type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    setSelectedRecord(null);
+                    setIsAddModalOpen(true);
+                  }}
                   className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#004ac6] hover:bg-[#003594] text-white text-sm font-medium transition-all duration-200 active:scale-95 shadow-xs cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
@@ -612,7 +571,14 @@ export default function EocManagementPage() {
                 <button
                   type="button"
                   role="menuitem"
-                  onClick={() => setOpenMenu(null)}
+                  onClick={() => {
+                    const targetId = openMenu.record.id;
+                    setOpenMenu(null);
+                    if (selectedRecord?.id === targetId) {
+                      setSelectedRecord(null);
+                    }
+                    deleteDisaster(targetId);
+                  }}
                   className={`w-full px-4 py-2 text-left text-sm flex items-center gap-2 transition-colors cursor-pointer ${
                     isDark
                       ? 'text-rose-400 hover:bg-rose-500/15'
@@ -854,8 +820,11 @@ export default function EocManagementPage() {
                   </div>
 
                   <div className="flex flex-col gap-1">
-                    <button
-                      type="button"
+                    <Link
+                      href={`/eoc-management/ics?disasterId=${encodeURIComponent(
+                        selectedRecord.id
+                      )}`}
+                      onClick={() => setSelectedRecord(null)}
                       className={`w-full py-3 flex items-center justify-between text-left rounded-xl px-2 -mx-2 transition-colors group cursor-pointer ${
                         isDark ? 'hover:bg-slate-800/70' : 'hover:bg-[#f3f3fd]'
                       }`}
@@ -887,7 +856,7 @@ export default function EocManagementPage() {
                             : 'text-[#434654] group-hover:text-[#003594]'
                         }`}
                       />
-                    </button>
+                    </Link>
 
                     <button
                       type="button"
@@ -951,6 +920,16 @@ export default function EocManagementPage() {
           </div>
         )}
       </AnimatePresence>
+      {/* 6. ADD DISASTER MODAL */}
+      <AddDisasterModal
+        isOpen={isAddModalOpen}
+        isDark={isDark}
+        nextDisasterId={nextDisasterId}
+        suggestedCodePrefix={suggestedCodePrefix}
+        defaultActivatedBy={profile?.full_name || 'Capt. R. Garcia'}
+        onClose={() => setIsAddModalOpen(false)}
+        onSubmit={handleAddDisaster}
+      />
     </AppLayoutShell>
   );
 }
