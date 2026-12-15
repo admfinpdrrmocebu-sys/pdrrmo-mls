@@ -20,6 +20,8 @@ export interface IcsPersonCard {
   highlightBorder?: boolean;
   isVacant?: boolean;
   userId?: string | null;
+  primaryMobile?: string | null;
+  secondaryMobile?: string | null;
   email?: string | null;
   division?: string | null;
   avatarUrl?: string | null;
@@ -79,6 +81,8 @@ export interface IcsChartData {
 export interface IcsExistingUserOption {
   id: string;
   fullName: string;
+  primaryMobile?: string | null;
+  secondaryMobile?: string | null;
   email?: string | null;
   positionTitle?: string | null;
   division?: string | null;
@@ -212,6 +216,70 @@ export function cloneIcsChart(source: IcsChartData): IcsChartData {
     return structuredClone(source);
   }
   return JSON.parse(JSON.stringify(source)) as IcsChartData;
+}
+
+/**
+ * Clean organizational ICS skeleton with all structural roles marked Vacant
+ * and zero pre-seeded/hardcoded personnel names (used when DB table has 0 rows).
+ */
+export function createVacantIcsTemplate(): IcsChartData {
+  const base = cloneIcsChart(DEFAULT_ICS_TEMPLATE);
+  const toVacant = (card: IcsPersonCard): IcsPersonCard => ({
+    ...card,
+    name: 'Vacant',
+    initials: '—',
+    isVacant: true,
+    userId: null,
+    primaryMobile: null,
+    secondaryMobile: null,
+    email: null,
+    division: null,
+    avatarUrl: null,
+    isManual: undefined,
+  });
+
+  return {
+    responsibleOfficer: toVacant(base.responsibleOfficer),
+    imt: {
+      leader: toVacant(base.imt.leader),
+      commandStaff: base.imt.commandStaff.map(toVacant),
+      sections: base.imt.sections.map((sec) => ({
+        id: sec.id,
+        lead: toVacant(sec.lead),
+        members: [],
+      })),
+    },
+    eoc: {
+      manager: toVacant(base.eoc.manager),
+      sideStaff: base.eoc.sideStaff.map(toVacant),
+      coordinators: base.eoc.coordinators.map((coord) => ({
+        id: coord.id,
+        lead: toVacant(coord.lead),
+        deputies: [],
+        teamPillLabel: coord.teamPillLabel,
+        teamMembers: [],
+        linksToClusters: coord.linksToClusters,
+      })),
+      clusters: base.eoc.clusters.map((cl) => ({
+        id: cl.id,
+        lead: toVacant(cl.lead),
+        members: [],
+        subColumns: cl.subColumns?.map((sub) => ({
+          ...sub,
+          members: [],
+        })),
+      })),
+    },
+    rdana: {
+      leader: toVacant(base.rdana.leader),
+      sideStaff: base.rdana.sideStaff.map(toVacant),
+      sectors: base.rdana.sectors.map((sec) => ({
+        id: sec.id,
+        lead: toVacant(sec.lead),
+        members: [],
+      })),
+    },
+  };
 }
 
 /**
@@ -956,6 +1024,8 @@ function vacateCard(card: IcsPersonCard): IcsPersonCard {
     initials: '—',
     isVacant: true,
     userId: null,
+    primaryMobile: null,
+    secondaryMobile: null,
     email: null,
     division: null,
     avatarUrl: null,
@@ -1088,6 +1158,8 @@ export function addCardToIcsChart(
               initials: newCard.initials,
               isVacant: false,
               userId: newCard.userId,
+              primaryMobile: newCard.primaryMobile ?? null,
+              secondaryMobile: newCard.secondaryMobile ?? null,
               email: newCard.email,
               division: newCard.division,
               avatarUrl: newCard.avatarUrl,
@@ -1266,4 +1338,71 @@ export function addCardToIcsChart(
       return next;
     }
   }
+}
+
+export interface IcsCardContactPatch {
+  primaryMobile?: string | null;
+  secondaryMobile?: string | null;
+  email?: string | null;
+}
+
+/**
+ * Pure immutable contact-details update for a card by id anywhere in an ICS chart.
+ */
+export function updateCardContactInIcsChart(
+  source: IcsChartData,
+  cardId: string,
+  patch: IcsCardContactPatch
+): IcsChartData {
+  const next = cloneIcsChart(source);
+  const patchIfMatch = (card: IcsPersonCard): IcsPersonCard =>
+    card.id === cardId
+      ? {
+          ...card,
+          primaryMobile: patch.primaryMobile ?? null,
+          secondaryMobile: patch.secondaryMobile ?? null,
+          email: patch.email ?? null,
+        }
+      : card;
+
+  next.responsibleOfficer = patchIfMatch(next.responsibleOfficer);
+
+  // IMT
+  next.imt.leader = patchIfMatch(next.imt.leader);
+  next.imt.commandStaff = next.imt.commandStaff.map(patchIfMatch);
+  next.imt.sections = next.imt.sections.map((sec) => ({
+    ...sec,
+    lead: patchIfMatch(sec.lead),
+    members: sec.members.map(patchIfMatch),
+  }));
+
+  // EOC
+  next.eoc.manager = patchIfMatch(next.eoc.manager);
+  next.eoc.sideStaff = next.eoc.sideStaff.map(patchIfMatch);
+  next.eoc.coordinators = next.eoc.coordinators.map((coord) => ({
+    ...coord,
+    lead: patchIfMatch(coord.lead),
+    deputies: coord.deputies.map(patchIfMatch),
+    teamMembers: coord.teamMembers.map(patchIfMatch),
+  }));
+  next.eoc.clusters = next.eoc.clusters.map((cl) => ({
+    ...cl,
+    lead: patchIfMatch(cl.lead),
+    members: cl.members.map(patchIfMatch),
+    subColumns: cl.subColumns?.map((sub) => ({
+      ...sub,
+      members: sub.members.map(patchIfMatch),
+    })),
+  }));
+
+  // RDANA
+  next.rdana.leader = patchIfMatch(next.rdana.leader);
+  next.rdana.sideStaff = next.rdana.sideStaff.map(patchIfMatch);
+  next.rdana.sectors = next.rdana.sectors.map((sec) => ({
+    ...sec,
+    lead: patchIfMatch(sec.lead),
+    members: sec.members.map(patchIfMatch),
+  }));
+
+  return next;
 }

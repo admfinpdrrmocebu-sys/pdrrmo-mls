@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
   Siren,
   ArrowLeft,
   ArrowRight,
+  Archive,
   User,
   Calendar,
   Clock,
@@ -46,6 +47,8 @@ import {
   type EocActivationRecord,
 } from '@/lib/eoc/eoc-context';
 import { EocLifecycleProgress } from '@/components/eoc/eoc-lifecycle-progress';
+import { useEocIcsStore } from '@/lib/eoc/eoc-ics-store';
+import { useEocRdanaStoreState } from '@/lib/eoc/eoc-rdana-store';
 import { supabase } from '@/lib/supabase/client';
 
 interface DisasterTypeOption {
@@ -192,6 +195,66 @@ export default function EocActivationSettingsPage() {
 
   const canManage = canWrite('Settings');
   const viewOnly = isViewOnly('Settings');
+
+  // Dynamic Supabase EOC Management & RDANA stores used to validate EOC Deactivation readiness
+  const {
+    records: eocRecords,
+    isLoading: isLoadingEocRecords,
+    hasLoaded: hasLoadedEocRecords,
+  } = useEocIcsStore();
+  const {
+    byDisaster: rdanaByDisaster,
+    isLoading: isLoadingRdanaRecords,
+    hasLoaded: hasLoadedRdanaRecords,
+  } = useEocRdanaStoreState();
+
+  const isLoadingDeactivationChecks =
+    (isLoadingEocRecords && !hasLoadedEocRecords) ||
+    (isLoadingRdanaRecords && !hasLoadedRdanaRecords);
+
+  const activeEocId = activeEoc?.id ?? null;
+
+  const deactivationCheck = useMemo(() => {
+    // Scope to disasters created under the active EOC session when present;
+    // otherwise check all registered disasters in eoc_disasters.
+    const scopedRecords = activeEocId
+      ? eocRecords.filter(
+          (r) => !r.eocActivationId || r.eocActivationId === activeEocId
+        )
+      : eocRecords;
+
+    const hasRecords = scopedRecords.length > 0;
+    const uncompletedRecords = scopedRecords.filter(
+      (r) => r.status !== 'Completed'
+    );
+    const nonWhiteRecords = scopedRecords.filter(
+      (r) => r.alertCode !== 'Code White'
+    );
+    const unarchivedRdanaRecords = scopedRecords.filter(
+      (r) => !rdanaByDisaster[r.id]?.archive?.archived
+    );
+
+    const allCompleted = hasRecords && uncompletedRecords.length === 0;
+    const allCodeWhite = hasRecords && nonWhiteRecords.length === 0;
+    const allRdanaArchived = hasRecords && unarchivedRdanaRecords.length === 0;
+
+    return {
+      totalRecords: scopedRecords.length,
+      hasRecords,
+      uncompletedRecords,
+      nonWhiteRecords,
+      unarchivedRdanaRecords,
+      allCompleted,
+      allCodeWhite,
+      allRdanaArchived,
+      isValid:
+        !isLoadingDeactivationChecks &&
+        hasRecords &&
+        allCompleted &&
+        allCodeWhite &&
+        allRdanaArchived,
+    };
+  }, [activeEocId, eocRecords, rdanaByDisaster, isLoadingDeactivationChecks]);
 
   // Modals State (Strict 3-Stage Progression: Standby -> Active -> Post-Disaster -> Fully Deactivated)
   const [isActivateModalOpen, setIsActivateModalOpen] = useState(false);
@@ -659,9 +722,27 @@ export default function EocActivationSettingsPage() {
     }
   };
 
-  // Stage 2 -> Stage 3: Confirm EOC Fully Deactivated (Confirmation-Only Modal)
+  // Stage 2 -> Stage 3: Confirm EOC Fully Deactivated (Requires EOC Completed + Code White + RDANA Archived)
   const handleConfirmDeactivate = async () => {
     if (!canManage || !user || !activeEoc || eocStage !== 'post_disaster') return;
+    if (isLoadingDeactivationChecks) {
+      showToast(
+        'Checking Requirements',
+        'Please wait while live EOC Management and RDANA records finish loading.',
+        'error'
+      );
+      return;
+    }
+    if (!deactivationCheck.isValid) {
+      showToast(
+        'Deactivation Invalid',
+        !deactivationCheck.hasRecords
+          ? 'At least one disaster record must be logged, Completed, set to Code White, and have its RDANA archived before deactivating.'
+          : 'Ensure all EOC Management records are Completed, set to Code White, and have archived RDANA reports before deactivating.',
+        'error'
+      );
+      return;
+    }
     setIsSubmitting(true);
 
     const now = new Date();
@@ -1016,6 +1097,193 @@ export default function EocActivationSettingsPage() {
                   <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
               </div>
+
+              {/* Stage 2 Deactivation Readiness Checklist */}
+              {isPostDisaster && (
+                <div
+                  className={`md:col-span-3 rounded-2xl p-4 border space-y-3 ${
+                    deactivationCheck.isValid
+                      ? isDark
+                        ? 'bg-emerald-500/10 border-emerald-500/30'
+                        : 'bg-emerald-50/70 border-emerald-200'
+                      : isDark
+                      ? 'bg-rose-500/10 border-rose-500/30'
+                      : 'bg-rose-50/70 border-rose-200'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {deactivationCheck.isValid ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+                      )}
+                      <span
+                        className={`text-xs font-extrabold uppercase tracking-wider ${
+                          deactivationCheck.isValid
+                            ? isDark
+                              ? 'text-emerald-300'
+                              : 'text-emerald-800'
+                            : isDark
+                            ? 'text-rose-300'
+                            : 'text-rose-800'
+                        }`}
+                      >
+                        {deactivationCheck.isValid
+                          ? 'Ready for Full Deactivation'
+                          : 'Deactivation Requirements Incomplete'}
+                      </span>
+                    </div>
+                    <span
+                      className={`text-[11px] font-semibold ${
+                        isDark ? 'text-slate-400' : 'text-[#505F76]'
+                      }`}
+                    >
+                      All 3 checks must pass before Fully Deactivating EOC
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {/* Check 1: Status Completed */}
+                    <div
+                      className={`rounded-xl border p-3 flex flex-col justify-between gap-2 ${
+                        isDark
+                          ? 'bg-[#0F172A] border-[#1E293B]'
+                          : 'bg-white border-[#E2E8F0]'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        {deactivationCheck.allCompleted ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                        ) : (
+                          <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold">
+                            EOC Status: Completed
+                          </p>
+                          <p
+                            className={`text-[11px] mt-0.5 ${
+                              isDark ? 'text-slate-400' : 'text-[#505F76]'
+                            }`}
+                          >
+                            {isLoadingDeactivationChecks
+                              ? 'Checking EOC Management records...'
+                              : !deactivationCheck.hasRecords
+                              ? 'No disaster record logged yet'
+                              : deactivationCheck.allCompleted
+                              ? 'All EOC operations marked Completed'
+                              : `${deactivationCheck.uncompletedRecords.length} record(s) still Ongoing`}
+                          </p>
+                        </div>
+                      </div>
+                      {!deactivationCheck.allCompleted && (
+                        <Link
+                          href="/eoc-management"
+                          className="text-[11px] font-bold text-[#004AC6] dark:text-sky-400 hover:underline inline-flex items-center gap-1"
+                        >
+                          <span>Update in EOC Management</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </Link>
+                      )}
+                    </div>
+
+                    {/* Check 2: Alert Code White */}
+                    <div
+                      className={`rounded-xl border p-3 flex flex-col justify-between gap-2 ${
+                        isDark
+                          ? 'bg-[#0F172A] border-[#1E293B]'
+                          : 'bg-white border-[#E2E8F0]'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        {deactivationCheck.allCodeWhite ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                        ) : (
+                          <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold">
+                            Alert Code: Code White
+                          </p>
+                          <p
+                            className={`text-[11px] mt-0.5 ${
+                              isDark ? 'text-slate-400' : 'text-[#505F76]'
+                            }`}
+                          >
+                            {isLoadingDeactivationChecks
+                              ? 'Checking Alert Codes...'
+                              : !deactivationCheck.hasRecords
+                              ? 'No disaster record logged yet'
+                              : deactivationCheck.allCodeWhite
+                              ? 'All records downgraded to Code White'
+                              : `${deactivationCheck.nonWhiteRecords.length} record(s) not on Code White`}
+                          </p>
+                        </div>
+                      </div>
+                      {!deactivationCheck.allCodeWhite && (
+                        <Link
+                          href="/eoc-management"
+                          className="text-[11px] font-bold text-[#004AC6] dark:text-sky-400 hover:underline inline-flex items-center gap-1"
+                        >
+                          <span>Downgrade Alert Code</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </Link>
+                      )}
+                    </div>
+
+                    {/* Check 3: RDANA Archived */}
+                    <div
+                      className={`rounded-xl border p-3 flex flex-col justify-between gap-2 ${
+                        isDark
+                          ? 'bg-[#0F172A] border-[#1E293B]'
+                          : 'bg-white border-[#E2E8F0]'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        {deactivationCheck.allRdanaArchived ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                        ) : (
+                          <Archive className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold">
+                            RDANA File Archived
+                          </p>
+                          <p
+                            className={`text-[11px] mt-0.5 ${
+                              isDark ? 'text-slate-400' : 'text-[#505F76]'
+                            }`}
+                          >
+                            {isLoadingDeactivationChecks
+                              ? 'Checking RDANA archives...'
+                              : !deactivationCheck.hasRecords
+                              ? 'Add & archive RDANA report first'
+                              : deactivationCheck.allRdanaArchived
+                              ? 'All RDANA reports saved to archive'
+                              : `${deactivationCheck.unarchivedRdanaRecords.length} RDANA report(s) not archived yet`}
+                          </p>
+                        </div>
+                      </div>
+                      {!deactivationCheck.allRdanaArchived && (
+                        <Link
+                          href={
+                            deactivationCheck.unarchivedRdanaRecords[0]
+                              ? `/eoc-management/rdana?disasterId=${encodeURIComponent(
+                                  deactivationCheck.unarchivedRdanaRecords[0].id
+                                )}`
+                              : '/eoc-management/rdana'
+                          }
+                          className="text-[11px] font-bold text-[#004AC6] dark:text-sky-400 hover:underline inline-flex items-center gap-1"
+                        >
+                          <span>Archive RDANA File</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1639,7 +1907,7 @@ export default function EocActivationSettingsPage() {
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className={`relative z-10 w-full max-w-sm rounded-3xl shadow-2xl border p-6 text-center space-y-4 ${
+              className={`relative z-10 w-full max-w-md rounded-3xl shadow-2xl border p-6 space-y-4 ${
                 isDark
                   ? 'bg-[#0F172A] border-[#1E293B] text-slate-100'
                   : 'bg-white border-[#E2E8F0] text-[#1E293B]'
@@ -1649,21 +1917,125 @@ export default function EocActivationSettingsPage() {
                 <ShieldAlert className="w-6 h-6" />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 text-center">
                 <h3 id="deactivate-eoc-title" className="text-base font-extrabold">
-                  Fully Deactivate EOC?
+                  {isLoadingDeactivationChecks
+                    ? 'Verifying Deactivation Readiness...'
+                    : deactivationCheck.isValid
+                    ? 'Fully Deactivate EOC?'
+                    : 'Deactivation Invalid'}
                 </h3>
                 <p
                   className={`text-xs leading-relaxed ${
                     isDark ? 'text-slate-400' : 'text-[#505F76]'
                   }`}
                 >
-                  Confirm fully deactivating Emergency Operation Command
-                  {activeEoc?.disaster_type ? ` (${activeEoc.disaster_type})` : ''}. Ensure all post-disaster &amp; RDANA data are finalized—personnel will be notified and EOC Management will be hidden from the navbar.
+                  {isLoadingDeactivationChecks
+                    ? 'Loading live EOC Management records and RDANA archive status from the database...'
+                    : deactivationCheck.isValid
+                    ? `Confirm fully deactivating Emergency Operation Command${
+                        activeEoc?.disaster_type
+                          ? ` (${activeEoc.disaster_type})`
+                          : ''
+                      }. All EOC statuses, Code White alerts, and archived RDANA files have been verified.`
+                    : !deactivationCheck.hasRecords
+                    ? 'No disaster record is logged for this EOC activation yet. Log and complete at least one disaster with Code White and an archived RDANA report before deactivating.'
+                    : 'EOC cannot be fully deactivated yet. Resolve the following requirements before proceeding:'}
                 </p>
               </div>
 
-              <div className="flex items-center justify-center gap-2.5 pt-2">
+              {/* Validation Breakdown inside Modal */}
+              <div
+                className={`rounded-2xl border p-3.5 space-y-2.5 text-left ${
+                  isDark
+                    ? 'bg-slate-900/70 border-[#1E293B]'
+                    : 'bg-[#F8FAFC] border-[#E2E8F0]'
+                }`}
+              >
+                <div className="flex items-start gap-2.5 text-xs">
+                  {isLoadingDeactivationChecks ? (
+                    <Loader2 className="w-4 h-4 text-sky-500 animate-spin shrink-0 mt-0.5" />
+                  ) : deactivationCheck.allCompleted ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-bold">EOC Management Status is Completed</p>
+                    {!isLoadingDeactivationChecks && !deactivationCheck.allCompleted && (
+                      <p
+                        className={`text-[11px] mt-0.5 ${
+                          isDark ? 'text-rose-300' : 'text-rose-700'
+                        }`}
+                      >
+                        {!deactivationCheck.hasRecords
+                          ? 'Invalid: No disaster record logged in EOC Management yet.'
+                          : `Invalid: ${deactivationCheck.uncompletedRecords
+                              .map((r) => r.codeName)
+                              .join(', ')} not marked Completed.`}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-2.5 text-xs">
+                  {isLoadingDeactivationChecks ? (
+                    <Loader2 className="w-4 h-4 text-sky-500 animate-spin shrink-0 mt-0.5" />
+                  ) : deactivationCheck.allCodeWhite ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-bold">EOC Alert Code is Code White</p>
+                    {!isLoadingDeactivationChecks && !deactivationCheck.allCodeWhite && (
+                      <p
+                        className={`text-[11px] mt-0.5 ${
+                          isDark ? 'text-rose-300' : 'text-rose-700'
+                        }`}
+                      >
+                        {!deactivationCheck.hasRecords
+                          ? 'Invalid: No disaster record logged in EOC Management yet.'
+                          : `Invalid: ${deactivationCheck.nonWhiteRecords
+                              .map((r) => `${r.codeName} (${r.alertCode})`)
+                              .join(', ')} not set to Code White.`}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-2.5 text-xs">
+                  {isLoadingDeactivationChecks ? (
+                    <Loader2 className="w-4 h-4 text-sky-500 animate-spin shrink-0 mt-0.5" />
+                  ) : deactivationCheck.allRdanaArchived ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-bold">RDANA File is Saved to Archive</p>
+                    {!isLoadingDeactivationChecks && !deactivationCheck.allRdanaArchived && (
+                      <p
+                        className={`text-[11px] mt-0.5 ${
+                          isDark ? 'text-rose-300' : 'text-rose-700'
+                        }`}
+                      >
+                        {!deactivationCheck.hasRecords
+                          ? 'Invalid: No disaster record logged with an archived RDANA yet.'
+                          : `Invalid: ${
+                              deactivationCheck.unarchivedRdanaRecords.length > 0
+                                ? deactivationCheck.unarchivedRdanaRecords
+                                    .map((r) => r.codeName)
+                                    .join(', ')
+                                : 'RDANA report'
+                            } not archived yet.`}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-center gap-2.5 pt-1">
                 <button
                   type="button"
                   disabled={isSubmitting}
@@ -1674,17 +2046,49 @@ export default function EocActivationSettingsPage() {
                       : 'border-[#E2E8F0] text-[#505F76] hover:bg-slate-100'
                   }`}
                 >
-                  Cancel
+                  {deactivationCheck.isValid ? 'Cancel' : 'Close'}
                 </button>
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={handleConfirmDeactivate}
-                  className="flex-1 py-2.5 px-4 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Fully Deactivate</span>
-                </button>
+                {isLoadingDeactivationChecks ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="flex-1 py-2.5 px-4 rounded-full bg-slate-500/40 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 opacity-70 cursor-not-allowed"
+                  >
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Checking...</span>
+                  </button>
+                ) : deactivationCheck.isValid ? (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleConfirmDeactivate}
+                    className="flex-1 py-2.5 px-4 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    {isSubmitting && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    <span>Fully Deactivate</span>
+                  </button>
+                ) : (
+                  <Link
+                    href={
+                      !deactivationCheck.hasRecords ||
+                      !deactivationCheck.allCompleted ||
+                      !deactivationCheck.allCodeWhite
+                        ? '/eoc-management'
+                        : deactivationCheck.unarchivedRdanaRecords[0]
+                        ? `/eoc-management/rdana?disasterId=${encodeURIComponent(
+                            deactivationCheck.unarchivedRdanaRecords[0].id
+                          )}`
+                        : '/eoc-management/rdana'
+                    }
+                    onClick={() => setIsDeactivateModalOpen(false)}
+                    className="flex-1 py-2.5 px-4 rounded-full bg-[#004AC6] hover:bg-[#003594] text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <span>Resolve Issues</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                )}
               </div>
             </motion.div>
           </div>

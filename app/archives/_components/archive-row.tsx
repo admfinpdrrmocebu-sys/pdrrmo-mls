@@ -4,6 +4,7 @@ import React from 'react';
 import {
   FileText,
   Radio,
+  ClipboardList,
   MoreVertical,
   Download,
   Eye,
@@ -42,11 +43,15 @@ export const ArchiveRow = React.memo(function ArchiveRow({
             className={`w-9 h-9 rounded-xl flex items-center justify-center border shadow-2xs shrink-0 ${
               file.category === 'log'
                 ? 'bg-blue-50 text-[#004AC6] border-blue-200/60'
+                : file.category === 'rdana'
+                ? 'bg-amber-50 text-amber-700 border-amber-200/70'
                 : 'bg-sky-50 text-sky-700 border-sky-200/60'
             }`}
           >
             {file.category === 'log' ? (
               <FileText className="w-5 h-5" />
+            ) : file.category === 'rdana' ? (
+              <ClipboardList className="w-5 h-5" />
             ) : (
               <Radio className="w-5 h-5" />
             )}
@@ -57,9 +62,18 @@ export const ArchiveRow = React.memo(function ArchiveRow({
             </span>
             <span className="text-xs text-[#757680]">
               {file.itemCount}{' '}
-              {file.category === 'log' ? 'shift entries' : 'station checks'} ·{' '}
+              {file.category === 'log'
+                ? 'shift entries'
+                : file.category === 'rdana'
+                ? file.itemCount === 1
+                  ? 'RDANA form'
+                  : 'RDANA forms'
+                : 'station checks'}{' '}
+              ·{' '}
               <span className="text-emerald-600 font-medium">
-                Verified Official Record
+                {file.category === 'rdana'
+                  ? 'Immutable RDANA Archive'
+                  : 'Verified Official Record'}
               </span>
             </span>
           </div>

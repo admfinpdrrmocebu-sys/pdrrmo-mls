@@ -86,10 +86,12 @@ export interface ArchiveSnapshotData {
   [key: string]: unknown;
 }
 
+export type ArchiveCategory = 'log' | 'roll-call' | 'rdana';
+
 export interface ArchiveDbRow {
   id: string;
   filename: string;
-  category: 'log' | 'roll-call';
+  category: ArchiveCategory;
   shift_label?: string | null;
   shift_hours?: string | null;
   item_count?: number | null;
@@ -112,7 +114,7 @@ export interface ArchiveDbRow {
 export interface ArchivedFile {
   id: string;
   filename: string;
-  category: 'log' | 'roll-call';
+  category: ArchiveCategory;
   createdAt: string;
   generatedAt: string;
   fileSize: string;
@@ -151,6 +153,11 @@ export interface ArchivedFile {
   };
   snapshotLoaded?: boolean;
   rawSnapshotData?: ArchiveSnapshotData;
+  rdanaDisasterId?: string;
+  rdanaDisasterCode?: string;
+  rdanaDisasterName?: string;
+  rdanaDisasterType?: string;
+  rdanaFormsIncluded?: number[];
 }
 
 // =============================================================================

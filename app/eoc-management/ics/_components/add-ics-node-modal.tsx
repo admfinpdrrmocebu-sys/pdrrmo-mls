@@ -6,7 +6,9 @@ import {
   Briefcase,
   Check,
   GitFork,
+  Mail,
   PenLine,
+  Phone,
   Plus,
   Search,
   UserCheck,
@@ -68,9 +70,13 @@ function AddIcsNodeModalContent({
     useState<IcsExistingUserOption | null>(null);
   const [roleTitle, setRoleTitle] = useState(target.defaultRoleHint || '');
   const [subtitle, setSubtitle] = useState('');
+  const [primaryMobile, setPrimaryMobile] = useState('');
+  const [secondaryMobile, setSecondaryMobile] = useState('');
+  const [email, setEmail] = useState('');
   const [subUnitLabel, setSubUnitLabel] = useState('SAR Team 4');
   const [isSuggestionsOpen, setIsSuggestionsOpen] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
+  const [mobileError, setMobileError] = useState<string | undefined>();
 
   const nameWrapperRef = useRef<HTMLDivElement | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
@@ -180,7 +186,11 @@ function AddIcsNodeModalContent({
     if (!roleTitle.trim() && user.positionTitle) {
       setRoleTitle(user.positionTitle);
     }
+    setPrimaryMobile(user.primaryMobile ?? '');
+    setSecondaryMobile(user.secondaryMobile ?? '');
+    setEmail(user.email ?? '');
     setNameError(undefined);
+    setMobileError(undefined);
     setIsSuggestionsOpen(false);
   };
 
@@ -193,10 +203,20 @@ function AddIcsNodeModalContent({
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmedName = nameInput.trim();
+    const trimmedPrimaryMobile = primaryMobile.trim();
+    const trimmedSecondaryMobile = secondaryMobile.trim();
+    const trimmedEmail = email.trim();
+
+    let hasError = false;
     if (!trimmedName) {
       setNameError('Please enter or select a personnel name.');
-      return;
+      hasError = true;
     }
+    if (!trimmedPrimaryMobile) {
+      setMobileError('Primary mobile number is required.');
+      hasError = true;
+    }
+    if (hasError) return;
 
     const matchedUser =
       selectedUser &&
@@ -215,7 +235,9 @@ function AddIcsNodeModalContent({
       initials: computeInitials(trimmedName),
       tier: target.defaultTier,
       userId: matchedUser?.id ?? null,
-      email: matchedUser?.email ?? null,
+      primaryMobile: trimmedPrimaryMobile,
+      secondaryMobile: trimmedSecondaryMobile || null,
+      email: trimmedEmail || null,
       division: matchedUser?.division ?? null,
       avatarUrl: matchedUser?.avatarUrl ?? null,
       isManual: !matchedUser,
@@ -496,6 +518,111 @@ function AddIcsNodeModalContent({
                 placeholder="e.g. (Fund Donors), Provincial Office"
                 className={inputBaseClass}
               />
+            </div>
+
+            {/* Contact Details Section */}
+            <div
+              className={`pt-3 mt-1 border-t flex flex-col gap-3.5 ${
+                isDark ? 'border-[#1E293B]' : 'border-[#e2e8f0]'
+              }`}
+            >
+              <span
+                className={`text-xs font-bold uppercase tracking-wider ${
+                  isDark ? 'text-sky-400' : 'text-[#003594]'
+                }`}
+              >
+                Contact Details
+              </span>
+
+              {/* Primary Mobile Number (Required) */}
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="ics-primary-mobile" className={labelClass}>
+                  Primary Mobile Number <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <Phone
+                    className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+                      isDark ? 'text-slate-400' : 'text-[#434654]'
+                    }`}
+                  />
+                  <input
+                    id="ics-primary-mobile"
+                    type="tel"
+                    value={primaryMobile}
+                    onChange={(e) => {
+                      setPrimaryMobile(e.target.value);
+                      if (mobileError) setMobileError(undefined);
+                    }}
+                    placeholder="+63 9XX XXX XXXX"
+                    className={`${inputBaseClass} pl-10 ${
+                      mobileError ? 'border-rose-500' : ''
+                    }`}
+                  />
+                </div>
+                {mobileError && (
+                  <p className="text-xs text-rose-500 font-medium">
+                    {mobileError}
+                  </p>
+                )}
+              </div>
+
+              {/* Secondary Mobile Number (Optional) */}
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="ics-secondary-mobile" className={labelClass}>
+                  Secondary Mobile Number{' '}
+                  <span
+                    className={`font-normal ${
+                      isDark ? 'text-slate-500' : 'text-[#737685]'
+                    }`}
+                  >
+                    (Optional)
+                  </span>
+                </label>
+                <div className="relative">
+                  <Phone
+                    className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+                      isDark ? 'text-slate-400' : 'text-[#434654]'
+                    }`}
+                  />
+                  <input
+                    id="ics-secondary-mobile"
+                    type="tel"
+                    value={secondaryMobile}
+                    onChange={(e) => setSecondaryMobile(e.target.value)}
+                    placeholder="+63 9XX XXX XXXX"
+                    className={`${inputBaseClass} pl-10`}
+                  />
+                </div>
+              </div>
+
+              {/* Email Address (Optional) */}
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="ics-email" className={labelClass}>
+                  Email Address{' '}
+                  <span
+                    className={`font-normal ${
+                      isDark ? 'text-slate-500' : 'text-[#737685]'
+                    }`}
+                  >
+                    (Optional)
+                  </span>
+                </label>
+                <div className="relative">
+                  <Mail
+                    className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+                      isDark ? 'text-slate-400' : 'text-[#434654]'
+                    }`}
+                  />
+                  <input
+                    id="ics-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="name@pdrrmo.cebu.gov.ph"
+                    className={`${inputBaseClass} pl-10`}
+                  />
+                </div>
+              </div>
             </div>
           </div>
         </form>

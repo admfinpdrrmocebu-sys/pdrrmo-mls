@@ -8,11 +8,14 @@ import type { EocLiveStage } from '@/lib/eoc/eoc-context';
 interface EocLifecycleProgressProps {
   eocStage: EocLiveStage;
   isDark: boolean;
+  /** Omits the "Navbar LIVE / POST / Hidden" hints from milestone descriptions. */
+  hideNavbarStatus?: boolean;
 }
 
 export const EocLifecycleProgress = React.memo(function EocLifecycleProgress({
   eocStage,
   isDark,
+  hideNavbarStatus = false,
 }: EocLifecycleProgressProps) {
   return (
     <div
@@ -117,7 +120,7 @@ export const EocLifecycleProgress = React.memo(function EocLifecycleProgress({
                 isDark ? 'text-slate-500' : 'text-[#94A3B8]'
               }`}
             >
-              Live Response · Navbar LIVE
+              {hideNavbarStatus ? 'Live Response' : 'Live Response · Navbar LIVE'}
             </p>
           </div>
         </div>
@@ -154,7 +157,9 @@ export const EocLifecycleProgress = React.memo(function EocLifecycleProgress({
                 isDark ? 'text-slate-500' : 'text-[#94A3B8]'
               }`}
             >
-              RDANA &amp; Data Open · Navbar POST
+              {hideNavbarStatus
+                ? 'RDANA & Data Open'
+                : 'RDANA & Data Open · Navbar POST'}
             </p>
           </div>
         </div>
@@ -193,7 +198,7 @@ export const EocLifecycleProgress = React.memo(function EocLifecycleProgress({
                 isDark ? 'text-slate-500' : 'text-[#94A3B8]'
               }`}
             >
-              Closed &amp; Navbar Hidden
+              {hideNavbarStatus ? 'Closed' : 'Closed & Navbar Hidden'}
             </p>
           </div>
         </div>

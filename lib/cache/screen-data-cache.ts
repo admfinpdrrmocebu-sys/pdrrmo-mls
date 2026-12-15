@@ -31,6 +31,7 @@ import type {
   RollCallSessionRecord,
 } from '@/app/roll-call/_components/types';
 import type {
+  ArchiveCategory,
   ArchivedFile,
   ArchiveProfileRow,
   ArchiveSnapshotData,
@@ -145,7 +146,7 @@ export interface CachedArchivesScreenData {
   archivesList: ArchivedFile[];
   profilesList: ArchiveProfileRow[];
   snapshotById: Record<string, ArchiveSnapshotData>;
-  activeTab: 'log' | 'roll-call';
+  activeTab: ArchiveCategory;
   searchQuery: string;
   selectedDateISO: string | null;
   currentPage: number;

@@ -5,6 +5,8 @@ export type EocAlertCode = 'Code Red' | 'Code Blue' | 'Code White';
 
 export interface EocRecord {
   id: string;
+  disasterCode: string;
+  eocActivationId?: string | null;
   codeName: string;
   type: string;
   status: EocStatus;
@@ -15,48 +17,7 @@ export interface EocRecord {
   icsChart?: IcsChartData;
 }
 
-export const INITIAL_EOC_RECORDS: readonly EocRecord[] = [
-  {
-    id: 'DIS-2026-0894',
-    codeName: 'EOC-2026-004 · Typhoon Carina',
-    type: 'Typhoon / Flood',
-    status: 'Ongoing',
-    alertCode: 'Code Red',
-    activatedAt: 'Oct 24, 2026 · 08:30 AM',
-    updatedAt: 'Oct 24, 2026 · 02:15 PM',
-    activatedBy: 'Capt. R. Garcia',
-  },
-  {
-    id: 'DIS-2026-0891',
-    codeName: 'EOC-2026-003 · Cebu Fault Quake',
-    type: 'Earthquake',
-    status: 'Ongoing',
-    alertCode: 'Code Blue',
-    activatedAt: 'Oct 22, 2026 · 04:12 AM',
-    updatedAt: 'Oct 24, 2026 · 11:00 AM',
-    activatedBy: 'Capt. R. Garcia',
-  },
-  {
-    id: 'DIS-2026-0885',
-    codeName: 'EOC-2026-002 · TD Aghon',
-    type: 'Tropical Cyclone',
-    status: 'Completed',
-    alertCode: 'Code White',
-    activatedAt: 'Oct 10, 2026 · 06:00 AM',
-    updatedAt: 'Oct 14, 2026 · 05:45 PM',
-    activatedBy: 'Lt. M. Villanueva',
-  },
-  {
-    id: 'DIS-2026-0872',
-    codeName: 'EOC-2026-001 · Coastal Surge',
-    type: 'Storm Surge',
-    status: 'Completed',
-    alertCode: 'Code Blue',
-    activatedAt: 'Sep 28, 2026 · 01:15 PM',
-    updatedAt: 'Sep 30, 2026 · 09:20 AM',
-    activatedBy: 'Capt. R. Garcia',
-  },
-];
+export const INITIAL_EOC_RECORDS: readonly EocRecord[] = [];
 
 export function getStatusBadgeClasses(status: EocStatus, isDark: boolean): string {
   if (status === 'Ongoing') {
@@ -87,9 +48,10 @@ export function getAlertBadgeClasses(alertCode: EocAlertCode, isDark: boolean): 
 
 export function generateNextDisasterId(records: readonly EocRecord[]): string {
   const year = new Date().getFullYear();
-  let maxSeq = 894;
+  let maxSeq = 0;
   for (const r of records) {
-    const match = r.id.match(/DIS-\d{4}-(\d+)/i);
+    const source = r.disasterCode || r.id;
+    const match = source.match(/DIS-\d{4}-(\d+)/i);
     if (match) {
       const seq = Number.parseInt(match[1], 10);
       if (!Number.isNaN(seq) && seq > maxSeq) {
@@ -98,6 +60,20 @@ export function generateNextDisasterId(records: readonly EocRecord[]): string {
     }
   }
   return `DIS-${year}-${String(maxSeq + 1).padStart(4, '0')}`;
+}
+
+export function formatIsoEocTimestamp(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const month = MONTH_ABBR[d.getMonth()] ?? '';
+  const day = String(d.getDate()).padStart(2, '0');
+  const year = d.getFullYear();
+  const hours24 = d.getHours();
+  const mins = String(d.getMinutes()).padStart(2, '0');
+  const period = hours24 >= 12 ? 'PM' : 'AM';
+  const hours12 = hours24 % 12 === 0 ? 12 : hours24 % 12;
+  return `${month} ${day}, ${year} · ${String(hours12).padStart(2, '0')}:${mins} ${period}`;
 }
 
 export function generateNextCodePrefix(records: readonly EocRecord[]): string {

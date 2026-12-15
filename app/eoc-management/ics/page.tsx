@@ -4,8 +4,10 @@ import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
+  AlertCircle,
   ArrowLeft,
   Check,
+  Loader2,
   Pencil,
 } from 'lucide-react';
 import { AppLayoutShell } from '@/components/nav-route';
@@ -17,7 +19,9 @@ import { useEocIcsStore } from '@/lib/eoc/eoc-ics-store';
 import {
   addCardToIcsChart,
   removeCardFromIcsChart,
+  updateCardContactInIcsChart,
   type IcsAddTarget,
+  type IcsCardContactPatch,
   type IcsChartData,
   type IcsExistingUserOption,
   type IcsPersonCard,
@@ -37,67 +41,18 @@ interface ProfileLookupRow {
   id: string;
   full_name: string | null;
   email: string | null;
+  mobile_number?: string | null;
+  secondary_mobile_number?: string | null;
   position_title: string | null;
   division?: string | null;
   avatar_url: string | null;
 }
 
-const FALLBACK_EXISTING_USERS: readonly IcsExistingUserOption[] = [
-  {
-    id: 'fallback-1',
-    fullName: 'Capt. R. Garcia',
-    positionTitle: 'Operations Lead Officer',
-    division: 'Operations & Warning',
-  },
-  {
-    id: 'fallback-2',
-    fullName: 'Lt. M. Villanueva',
-    positionTitle: 'Emergency Response Coordinator',
-    division: 'Search & Rescue',
-  },
-  {
-    id: 'fallback-3',
-    fullName: 'Dennis FV Pastor',
-    positionTitle: 'EOC Manager',
-    division: 'Command Staff',
-  },
-  {
-    id: 'fallback-4',
-    fullName: 'Kevin Sanchez',
-    positionTitle: 'IM Team Leader',
-    division: 'Incident Management Team',
-  },
-  {
-    id: 'fallback-5',
-    fullName: 'Myrrha Daven',
-    positionTitle: 'Operations Coordinator',
-    division: 'Operations & Warning',
-  },
-  {
-    id: 'fallback-6',
-    fullName: 'Elvie Subang',
-    positionTitle: 'Planning Coordinator',
-    division: 'Research & Planning',
-  },
-  {
-    id: 'fallback-7',
-    fullName: 'Wilson Ramos',
-    positionTitle: 'Logistics Coordinator',
-    division: 'Administration & Training',
-  },
-  {
-    id: 'fallback-8',
-    fullName: 'Julius Camerino',
-    positionTitle: 'RDANA Team Leader',
-    division: 'RDANA Assessment',
-  },
-];
-
 function IcsWhiteboardScreenContent() {
   const searchParams = useSearchParams();
   const disasterId = searchParams.get('disasterId');
 
-  const { canWrite, isViewOnly } = useAuth();
+  const { canWrite, isViewOnly, profile, user } = useAuth();
   const { isDark } = useTheme();
   const canManage = canWrite('EOC Management');
   const viewOnly = isViewOnly('EOC Management');
@@ -105,6 +60,9 @@ function IcsWhiteboardScreenContent() {
   const {
     defaultIcsTemplate,
     records,
+    isLoading,
+    hasLoaded,
+    error: storeError,
     updateDefaultIcs,
     updateDisasterIcs,
   } = useEocIcsStore();
@@ -115,7 +73,7 @@ function IcsWhiteboardScreenContent() {
   const [viewState, setViewState] = useState<ViewIcsNodeState | null>(null);
   const [existingUsers, setExistingUsers] = useState<
     readonly IcsExistingUserOption[]
-  >(FALLBACK_EXISTING_USERS);
+  >([]);
 
   // Keep fullscreen state synced with browser Fullscreen API & Escape key
   useEffect(() => {
@@ -181,7 +139,7 @@ function IcsWhiteboardScreenContent() {
         const { data, error } = await supabase
           .from('profiles')
           .select(
-            'id, full_name, email, position_title, division, avatar_url'
+            'id, full_name, email, mobile_number, secondary_mobile_number, position_title, division, avatar_url'
           )
           .eq('is_active', true)
           .order('full_name', { ascending: true });
@@ -193,17 +151,17 @@ function IcsWhiteboardScreenContent() {
           .map((row) => ({
             id: row.id,
             fullName: (row.full_name ?? '').trim(),
+            primaryMobile: row.mobile_number ?? null,
+            secondaryMobile: row.secondary_mobile_number ?? null,
             email: row.email,
             positionTitle: row.position_title,
             division: row.division ?? null,
             avatarUrl: row.avatar_url,
           }));
 
-        if (mapped.length > 0) {
-          setExistingUsers(mapped);
-        }
+        setExistingUsers(mapped);
       } catch {
-        // Keep fallback user suggestions when offline
+        // Keep empty user list if offline
       }
     }
 
@@ -224,13 +182,24 @@ function IcsWhiteboardScreenContent() {
 
   const applyChartMutation = useCallback(
     (updater: (prev: IcsChartData) => IcsChartData) => {
+      const actor = {
+        userId: user?.id ?? null,
+        userName: profile?.full_name?.trim() || user?.email || null,
+      };
       if (isDisasterMode && activeDisaster) {
-        updateDisasterIcs(activeDisaster.id, updater);
+        void updateDisasterIcs(activeDisaster.id, updater, actor);
       } else {
-        updateDefaultIcs(updater);
+        void updateDefaultIcs(updater, actor);
       }
     },
-    [isDisasterMode, activeDisaster, updateDisasterIcs, updateDefaultIcs]
+    [
+      isDisasterMode,
+      activeDisaster,
+      updateDisasterIcs,
+      updateDefaultIcs,
+      user,
+      profile,
+    ]
   );
 
   const handleAddCard = useCallback(
@@ -253,12 +222,50 @@ function IcsWhiteboardScreenContent() {
     [applyChartMutation]
   );
 
+  const handleUpdateCardContact = useCallback(
+    (cardId: string, patch: IcsCardContactPatch) => {
+      applyChartMutation((prev) =>
+        updateCardContactInIcsChart(prev, cardId, patch)
+      );
+      setViewState((prev) =>
+        prev && prev.card.id === cardId
+          ? {
+              ...prev,
+              card: {
+                ...prev.card,
+                primaryMobile: patch.primaryMobile ?? null,
+                secondaryMobile: patch.secondaryMobile ?? null,
+                email: patch.email ?? null,
+              },
+            }
+          : prev
+      );
+    },
+    [applyChartMutation]
+  );
+
   const handleViewCard = useCallback(
     (card: IcsPersonCard, branchPath: string) => {
       setViewState({ card, branchPath });
     },
     []
   );
+
+  // Wait for initial Supabase fetch before evaluating missing disasterId
+  if (isLoading && !hasLoaded) {
+    return (
+      <div
+        className={`w-full h-[640px] rounded-2xl border flex items-center justify-center gap-2 text-sm ${
+          isDark
+            ? 'bg-[#0F172A] border-[#1E293B] text-slate-300'
+            : 'bg-white border-[#e2e8f0] text-[#434654]'
+        }`}
+      >
+        <Loader2 className="w-4 h-4 animate-spin text-[#004ac6]" />
+        <span>Loading Incident Command System chart...</span>
+      </div>
+    );
+  }
 
   // Missing disaster ID fallback
   if (disasterId && !activeDisaster) {
@@ -299,6 +306,20 @@ function IcsWhiteboardScreenContent() {
           screen="EOC Management"
           message="You are viewing the Incident Command System (ICS) whiteboard in read-only mode."
         />
+      )}
+
+      {storeError && !isFullscreen && (
+        <div
+          role="alert"
+          className={`rounded-2xl border px-4 py-3 flex items-center gap-2.5 text-sm font-medium ${
+            isDark
+              ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+              : 'bg-[#ffdad6]/40 border-[#ba1a1a]/30 text-[#93000a]'
+          }`}
+        >
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{storeError}</span>
+        </div>
       )}
 
       {/* Top Page Header Bar (Hidden in Full Screen) */}
@@ -431,6 +452,7 @@ function IcsWhiteboardScreenContent() {
         isDark={isDark}
         onClose={() => setViewState(null)}
         onRemove={handleRemoveCard}
+        onUpdateContact={handleUpdateCardContact}
       />
     </div>
   );

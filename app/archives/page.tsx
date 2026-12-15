@@ -7,6 +7,8 @@ import {
   FolderOpen,
   FileText,
   Radio,
+  ClipboardList,
+  Check,
   Search,
   Calendar as CalendarIcon,
   Clock,
@@ -47,6 +49,7 @@ import {
   getShiftEndTime,
   getFileDateISO,
   mapDbArchiveToArchivedFile,
+  type ArchiveCategory,
   type ArchiveDbRow,
   type ArchiveProfileRow,
   type ArchiveSnapshotData,
@@ -56,6 +59,7 @@ import {
   type ShiftPersonnelInfo,
   type ShiftSummaryEntry,
 } from './_components/types';
+import type { RdanaFormEntry } from '@/app/eoc-management/rdana/_components/rdana-types';
 import type {
   B2VaultFileItem,
   B2VaultStatusResponse,
@@ -96,6 +100,111 @@ const UUID_RE =
 
 const ARCHIVE_LIST_SELECT =
   'id, filename, category, shift_label, shift_hours, item_count, file_size_bytes, storage_path, file_url, file_hash, summary, status, lead_officer_name, lead_officer_role, generated_at, created_at, daily_report_date:snapshot_data->>dailyReportDate, session_date:snapshot_data->>sessionDate';
+
+const RDANA_ARCHIVE_LIST_SELECT =
+  'id, disaster_id, file_name, storage_path, file_url, file_size_bytes, forms_included, archived_by_name, archived_at, created_at, eoc_disasters(disaster_code, code_name, disaster_type)';
+
+interface RdanaArchiveListRow {
+  id: string;
+  disaster_id: string;
+  file_name: string;
+  storage_path: string | null;
+  file_url: string | null;
+  file_size_bytes: number | null;
+  forms_included: number[] | null;
+  archived_by_name: string;
+  archived_at: string;
+  created_at: string;
+  eoc_disasters?:
+    | {
+        disaster_code?: string | null;
+        code_name?: string | null;
+        disaster_type?: string | null;
+      }
+    | Array<{
+        disaster_code?: string | null;
+        code_name?: string | null;
+        disaster_type?: string | null;
+      }>
+    | null;
+}
+
+function mapRdanaArchiveToArchivedFile(
+  row: RdanaArchiveListRow,
+  cachedSnapshot: ArchiveSnapshotData | null
+): ArchivedFile {
+  const disasterRel = Array.isArray(row.eoc_disasters)
+    ? row.eoc_disasters[0] ?? null
+    : row.eoc_disasters ?? null;
+
+  const disasterCode = disasterRel?.disaster_code || '';
+  const disasterName = disasterRel?.code_name || 'EOC Disaster Operation';
+  const disasterType = disasterRel?.disaster_type || 'Emergency Operation';
+  const formsIncluded =
+    Array.isArray(row.forms_included) && row.forms_included.length > 0
+      ? row.forms_included
+      : [1];
+  const formsLabel = formsIncluded.map((n) => `Form ${n}`).join(' & ');
+
+  const archivedDate = new Date(row.archived_at || row.created_at || Date.now());
+  const dateStr = !isNaN(archivedDate.getTime())
+    ? archivedDate.toLocaleDateString('en-US', {
+        month: 'short',
+        day: '2-digit',
+        year: 'numeric',
+      })
+    : 'Archived';
+  const timeStr = !isNaN(archivedDate.getTime())
+    ? archivedDate.toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      })
+    : '';
+  const createdAtFormatted = timeStr ? `${dateStr} · ${timeStr}` : dateStr;
+
+  const bytes = Number(row.file_size_bytes || 0);
+  const formattedSize = bytes > 0 ? formatBytes(bytes) : 'PDF Ready';
+  const archivedISO = !isNaN(archivedDate.getTime())
+    ? toDateISO(archivedDate) ?? undefined
+    : undefined;
+
+  const shiftSubtitle = disasterCode
+    ? `${disasterCode} · ${disasterName}`
+    : disasterName;
+
+  return {
+    id: row.id,
+    filename: row.file_name,
+    category: 'rdana',
+    createdAt: createdAtFormatted,
+    generatedAt: `Official RDANA Archive (${formsLabel})`,
+    fileSize: formattedSize,
+    fileSizeBytes: bytes > 0 ? bytes : 0,
+    leadOfficer: row.archived_by_name || 'Operations Officer',
+    leadOfficerRole: 'RDANA Archiving Officer',
+    leadOfficerBadge: disasterCode || 'RDANA',
+    shift: shiftSubtitle,
+    shiftHours: disasterType,
+    itemCount: formsIncluded.length,
+    hash: `sha256-${row.id.replace(/-/g, '').slice(0, 16)}`,
+    summary: `Immutable RDANA (${formsLabel}) archived for ${disasterName} (${disasterType}).`,
+    status: 'Archived',
+    monitoringBriefing: `${disasterName} — Rapid Damage Assessment & Needs Analysis`,
+    dutyPersonnelRoster: [],
+    handoverStatus: 'Situation Remain Normal',
+    dailyReportDate: archivedISO,
+    storagePath: row.storage_path || undefined,
+    fileUrl: row.file_url || undefined,
+    snapshotLoaded: Boolean(cachedSnapshot),
+    rawSnapshotData: cachedSnapshot ?? undefined,
+    rdanaDisasterId: row.disaster_id,
+    rdanaDisasterCode: disasterCode || undefined,
+    rdanaDisasterName: disasterName,
+    rdanaDisasterType: disasterType,
+    rdanaFormsIncluded: formsIncluded,
+  };
+}
 
 function buildArchivesSignature(items: ArchivedFile[]): string {
   return items
@@ -143,9 +252,11 @@ export default function ArchivesPage() {
   const [initialCache] = useState(() => getCachedArchivesScreenData());
 
   const [activeSource, setActiveSource] = useState<'supabase' | 'backblaze'>('supabase');
-  const [activeTab, setActiveTab] = useState<'log' | 'roll-call'>(
+  const [activeTab, setActiveTab] = useState<ArchiveCategory>(
     initialCache?.activeTab ?? 'log'
   );
+  const [isCategoryDropdownOpen, setIsCategoryDropdownOpen] = useState(false);
+  const categoryDropdownRef = useRef<HTMLDivElement>(null);
   const [archivesList, setArchivesList] = useState<ArchivedFile[]>(
     initialCache?.archivesList ?? []
   );
@@ -302,7 +413,7 @@ export default function ArchivesPage() {
           setIsRefreshing(true);
         }
 
-        const [mlsRes, rcRes, dbRes, profilesRes] = await Promise.all([
+        const [mlsRes, rcRes, dbRes, rdanaRes, profilesRes] = await Promise.all([
           supabase.storage
             .from('archive-documents')
             .list('MLS', {
@@ -319,6 +430,11 @@ export default function ArchivesPage() {
             .from('archives')
             .select(ARCHIVE_LIST_SELECT)
             .order('generated_at', { ascending: false })
+            .limit(200),
+          supabase
+            .from('eoc_rdana_archives')
+            .select(RDANA_ARCHIVE_LIST_SELECT)
+            .order('archived_at', { ascending: false })
             .limit(200),
           supabase
             .from('profiles')
@@ -527,6 +643,18 @@ export default function ArchivesPage() {
           }
         }
 
+        if (!rdanaRes.error && Array.isArray(rdanaRes.data)) {
+          for (const rdanaRow of rdanaRes.data as unknown as RdanaArchiveListRow[]) {
+            const cachedSnap =
+              getCachedArchiveSnapshot(rdanaRow.id) ??
+              currentById.get(rdanaRow.id)?.rawSnapshotData ??
+              null;
+            bucketFilesOnly.push(
+              mapRdanaArchiveToArchivedFile(rdanaRow, cachedSnap)
+            );
+          }
+        }
+
         const nextArchSig = buildArchivesSignature(bucketFilesOnly);
         if (nextArchSig !== archivesSigRef.current) {
           archivesSigRef.current = nextArchSig;
@@ -560,6 +688,47 @@ export default function ArchivesPage() {
   const ensureArchiveSnapshot = useCallback(
     async (file: ArchivedFile): Promise<ArchivedFile> => {
       if (file.snapshotLoaded) return file;
+
+      if (file.category === 'rdana') {
+        const cachedSnap = getCachedArchiveSnapshot(file.id);
+        if (cachedSnap) {
+          return {
+            ...file,
+            rawSnapshotData: cachedSnap,
+            snapshotLoaded: true,
+          };
+        }
+        if (!UUID_RE.test(file.id)) return file;
+        try {
+          const { data: rdanaRow, error } = await supabase
+            .from('eoc_rdana_archives')
+            .select('id, snapshot_data')
+            .eq('id', file.id)
+            .maybeSingle();
+
+          if (error || !rdanaRow) return file;
+          const snap = ((rdanaRow as { snapshot_data?: ArchiveSnapshotData | null })
+            .snapshot_data || {}) as ArchiveSnapshotData;
+          setCachedArchiveSnapshot(file.id, snap);
+
+          const merged: ArchivedFile = {
+            ...file,
+            rawSnapshotData: snap,
+            snapshotLoaded: true,
+          };
+          const updatedList = archivesListRef.current.map((item) =>
+            item.id === file.id ? merged : item
+          );
+          archivesSigRef.current = buildArchivesSignature(updatedList);
+          archivesListRef.current = updatedList;
+          setArchivesList(updatedList);
+          patchCachedArchivesScreenData({ archivesList: updatedList });
+          return merged;
+        } catch (err) {
+          console.warn('Could not load RDANA archive snapshot on demand:', err);
+          return file;
+        }
+      }
 
       const existingSnap = getCachedArchiveSnapshot(file.id);
       if (existingSnap) {
@@ -702,6 +871,13 @@ export default function ArchivesPage() {
           scheduleBackgroundSync(350);
         }
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'eoc_rdana_archives' },
+        () => {
+          scheduleBackgroundSync(350);
+        }
+      )
       .subscribe();
 
     let broadcastChannel: BroadcastChannel | null = null;
@@ -759,11 +935,17 @@ export default function ArchivesPage() {
     return () => clearTimeout(timer);
   }, [toastNotification]);
 
-  // Close context menu and date picker on outside click
+  // Close context menu, category filter dropdown, and date picker on outside click / Escape
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
       setActiveMenuId(null);
       const targetEl = e.target as Element | null;
+      if (
+        categoryDropdownRef.current &&
+        !categoryDropdownRef.current.contains(e.target as Node)
+      ) {
+        setIsCategoryDropdownOpen(false);
+      }
       if (
         datePickerRef.current &&
         !datePickerRef.current.contains(e.target as Node) &&
@@ -772,8 +954,18 @@ export default function ArchivesPage() {
         setIsDatePickerOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsCategoryDropdownOpen(false);
+        setActiveMenuId(null);
+      }
+    };
     window.addEventListener('mousedown', handleOutsideClick);
-    return () => window.removeEventListener('mousedown', handleOutsideClick);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handleOutsideClick);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   // ===========================================================================
@@ -965,6 +1157,39 @@ export default function ArchivesPage() {
         const hydratedFile = await ensureArchiveSnapshot(file);
         setSelectedFileForPreview(hydratedFile);
 
+        if (hydratedFile.category === 'rdana') {
+          const snap = hydratedFile.rawSnapshotData as
+            | { form1?: RdanaFormEntry; form2?: RdanaFormEntry }
+            | undefined;
+          const forms: RdanaFormEntry[] = [];
+          if (snap?.form1) forms.push(snap.form1);
+          if (snap?.form2) forms.push(snap.form2);
+
+          if (forms.length > 0) {
+            const { buildRdanaPdfDocument } = await import(
+              '@/app/eoc-management/rdana/_components/rdana-pdf'
+            );
+            const built = buildRdanaPdfDocument({
+              disasterLabel:
+                hydratedFile.rdanaDisasterName || hydratedFile.shift,
+              disasterId:
+                hydratedFile.rdanaDisasterCode || hydratedFile.rdanaDisasterId,
+              forms,
+            });
+            if (built) {
+              setPreviewPdfBlobUrl(built.blobUrl);
+              setIsPreviewLoading(false);
+              return;
+            }
+          }
+
+          setPreviewError(
+            'Unable to render RDANA PDF preview from the archived snapshot.'
+          );
+          setIsPreviewLoading(false);
+          return;
+        }
+
         if (hydratedFile.category === 'roll-call') {
           const { generateRollCallPDF } = await import('@/lib/pdf-generator');
           const payload = buildRollCallPdfPayload(hydratedFile);
@@ -1033,47 +1258,61 @@ export default function ArchivesPage() {
   // 4. COMPUTED STATS, FILTERS & PAGINATION
   // ===========================================================================
 
-  const { logFiles, rollCallFiles, totalStorageBytes, logStorageBytes, rcStorageBytes } =
-    useMemo(() => {
-      const logsArr: ArchivedFile[] = [];
-      const rcArr: ArchivedFile[] = [];
-      let total = 0;
-      let logTotal = 0;
-      let rcTotal = 0;
+  const {
+    logFiles,
+    rollCallFiles,
+    rdanaFiles,
+    totalStorageBytes,
+    logStorageBytes,
+    rcStorageBytes,
+    rdanaStorageBytes,
+  } = useMemo(() => {
+    const logsArr: ArchivedFile[] = [];
+    const rcArr: ArchivedFile[] = [];
+    const rdanaArr: ArchivedFile[] = [];
+    let total = 0;
+    let logTotal = 0;
+    let rcTotal = 0;
+    let rdanaTotal = 0;
 
-      for (const file of archivesList) {
-        let b = file.fileSizeBytes;
-        if (!b || b <= 0) {
-          const match = file.fileSize?.match(/([\d.]+)\s*(MB|KB|GB|Bytes|B)/i);
-          if (match) {
-            const val = parseFloat(match[1]);
-            const unit = match[2].toUpperCase();
-            if (unit === 'GB') b = val * 1024 * 1024 * 1024;
-            else if (unit === 'MB') b = val * 1024 * 1024;
-            else if (unit === 'KB') b = val * 1024;
-            else b = val;
-          } else {
-            b = 1024 * 1024;
-          }
-        }
-        total += b;
-        if (file.category === 'log') {
-          logsArr.push(file);
-          logTotal += b;
+    for (const file of archivesList) {
+      let b = file.fileSizeBytes;
+      if (!b || b <= 0) {
+        const match = file.fileSize?.match(/([\d.]+)\s*(MB|KB|GB|Bytes|B)/i);
+        if (match) {
+          const val = parseFloat(match[1]);
+          const unit = match[2].toUpperCase();
+          if (unit === 'GB') b = val * 1024 * 1024 * 1024;
+          else if (unit === 'MB') b = val * 1024 * 1024;
+          else if (unit === 'KB') b = val * 1024;
+          else b = val;
         } else {
-          rcArr.push(file);
-          rcTotal += b;
+          b = file.category === 'rdana' ? 0 : 1024 * 1024;
         }
       }
+      total += b;
+      if (file.category === 'log') {
+        logsArr.push(file);
+        logTotal += b;
+      } else if (file.category === 'rdana') {
+        rdanaArr.push(file);
+        rdanaTotal += b;
+      } else {
+        rcArr.push(file);
+        rcTotal += b;
+      }
+    }
 
-      return {
-        logFiles: logsArr,
-        rollCallFiles: rcArr,
-        totalStorageBytes: total,
-        logStorageBytes: logTotal,
-        rcStorageBytes: rcTotal,
-      };
-    }, [archivesList]);
+    return {
+      logFiles: logsArr,
+      rollCallFiles: rcArr,
+      rdanaFiles: rdanaArr,
+      totalStorageBytes: total,
+      logStorageBytes: logTotal,
+      rcStorageBytes: rcTotal,
+      rdanaStorageBytes: rdanaTotal,
+    };
+  }, [archivesList]);
 
   const storagePercentage = useMemo(
     () => Math.min(100, (totalStorageBytes / STORAGE_QUOTA_BYTES) * 100),
@@ -1091,6 +1330,10 @@ export default function ArchivesPage() {
   const formattedRcStorage = useMemo(
     () => formatBytes(rcStorageBytes),
     [rcStorageBytes]
+  );
+  const formattedRdanaStorage = useMemo(
+    () => formatBytes(rdanaStorageBytes),
+    [rdanaStorageBytes]
   );
   const formattedFreeStorage = useMemo(
     () => formatBytes(Math.max(0, STORAGE_QUOTA_BYTES - totalStorageBytes)),
@@ -1157,6 +1400,25 @@ export default function ArchivesPage() {
     });
   }, [rollCallFiles, debouncedSearchQuery, selectedDateISO]);
 
+  const filteredRdanaFiles = useMemo(() => {
+    const q = debouncedSearchQuery.toLowerCase().trim();
+    return rdanaFiles.filter((file) => {
+      const matchesSearch =
+        !q ||
+        file.filename.toLowerCase().includes(q) ||
+        file.leadOfficer.toLowerCase().includes(q) ||
+        file.shift.toLowerCase().includes(q) ||
+        file.summary.toLowerCase().includes(q) ||
+        file.hash.toLowerCase().includes(q) ||
+        Boolean(file.rdanaDisasterCode?.toLowerCase().includes(q)) ||
+        Boolean(file.rdanaDisasterName?.toLowerCase().includes(q)) ||
+        Boolean(file.rdanaDisasterType?.toLowerCase().includes(q));
+      const matchesDate =
+        !selectedDateISO || getFileDateISO(file) === selectedDateISO;
+      return matchesSearch && matchesDate;
+    });
+  }, [rdanaFiles, debouncedSearchQuery, selectedDateISO]);
+
   const archiveByFilenameMap = useMemo(() => {
     const map = new Map<string, ArchivedFile>();
     for (const f of archivesList) {
@@ -1167,11 +1429,19 @@ export default function ArchivesPage() {
 
   const b2Files = useMemo(() => b2Status?.files ?? [], [b2Status]);
   const b2LogFiles = useMemo(
-    () => b2Files.filter((bf) => !bf.fileName.toLowerCase().startsWith('rc/')),
+    () =>
+      b2Files.filter((bf) => {
+        const lower = bf.fileName.toLowerCase();
+        return !lower.startsWith('rc/') && !lower.startsWith('rdana/');
+      }),
     [b2Files]
   );
   const b2RollCallFiles = useMemo(
     () => b2Files.filter((bf) => bf.fileName.toLowerCase().startsWith('rc/')),
+    [b2Files]
+  );
+  const b2RdanaFiles = useMemo(
+    () => b2Files.filter((bf) => bf.fileName.toLowerCase().startsWith('rdana/')),
     [b2Files]
   );
 
@@ -1205,11 +1475,23 @@ export default function ArchivesPage() {
     () => filterB2List(b2RollCallFiles),
     [filterB2List, b2RollCallFiles]
   );
+  const filteredB2RdanaFiles = useMemo(
+    () => filterB2List(b2RdanaFiles),
+    [filterB2List, b2RdanaFiles]
+  );
 
   const currentSupabaseDataset =
-    activeTab === 'log' ? filteredLogFiles : filteredRollCallFiles;
+    activeTab === 'log'
+      ? filteredLogFiles
+      : activeTab === 'roll-call'
+      ? filteredRollCallFiles
+      : filteredRdanaFiles;
   const currentB2Dataset =
-    activeTab === 'log' ? filteredB2LogFiles : filteredB2RollCallFiles;
+    activeTab === 'log'
+      ? filteredB2LogFiles
+      : activeTab === 'roll-call'
+      ? filteredB2RollCallFiles
+      : filteredB2RdanaFiles;
 
   const totalCount =
     activeSource === 'supabase'
@@ -1243,11 +1525,12 @@ export default function ArchivesPage() {
     [fetchB2Status, b2Status]
   );
 
-  // Tab switch handler
-  const handleTabChange = useCallback((tab: 'log' | 'roll-call') => {
+  // Category filter change handler
+  const handleTabChange = useCallback((tab: ArchiveCategory) => {
     setActiveTab(tab);
     setCurrentPage(1);
     setActiveMenuId(null);
+    setIsCategoryDropdownOpen(false);
   }, []);
 
   // Context Menu Toggle handler
@@ -1274,6 +1557,46 @@ export default function ArchivesPage() {
     async (file: ArchivedFile) => {
       try {
         const hydratedFile = await ensureArchiveSnapshot(file);
+
+        if (hydratedFile.category === 'rdana') {
+          const snap = hydratedFile.rawSnapshotData as
+            | { form1?: RdanaFormEntry; form2?: RdanaFormEntry }
+            | undefined;
+          const forms: RdanaFormEntry[] = [];
+          if (snap?.form1) forms.push(snap.form1);
+          if (snap?.form2) forms.push(snap.form2);
+
+          if (forms.length > 0) {
+            const { buildRdanaPdfDocument } = await import(
+              '@/app/eoc-management/rdana/_components/rdana-pdf'
+            );
+            const built = buildRdanaPdfDocument({
+              disasterLabel:
+                hydratedFile.rdanaDisasterName || hydratedFile.shift,
+              disasterId:
+                hydratedFile.rdanaDisasterCode || hydratedFile.rdanaDisasterId,
+              forms,
+            });
+            if (built) {
+              const downloadAnchor = document.createElement('a');
+              downloadAnchor.href = built.blobUrl;
+              const baseName = hydratedFile.filename.replace(/\.(pdf|json)$/i, '');
+              downloadAnchor.download = `${baseName}.pdf`;
+              document.body.appendChild(downloadAnchor);
+              downloadAnchor.click();
+              downloadAnchor.remove();
+              window.URL.revokeObjectURL(built.blobUrl);
+
+              setToastNotification({
+                type: 'success',
+                message: 'RDANA PDF Downloaded',
+                submessage: `${baseName}.pdf exported in official Province of Cebu PDRRMO RDANA format.`,
+              });
+              setActiveMenuId(null);
+              return;
+            }
+          }
+        }
 
         if (hydratedFile.category === 'roll-call') {
           const { generateRollCallPDF } = await import('@/lib/pdf-generator');
@@ -1447,7 +1770,7 @@ export default function ArchivesPage() {
               )}
             </div>
             <p className="text-sm sm:text-base text-[#505F76] mt-1 font-medium">
-              Official Shift Logs, Station Roll Calls & SHA-256 Certified Records
+              Official Shift Logs, Station Roll Calls, RDANA Reports &amp; SHA-256 Certified Records
             </p>
           </div>
 
@@ -1496,7 +1819,7 @@ export default function ArchivesPage() {
         </div>
 
         {/* 2. DYNAMIC TOP STATS METRIC CARDS */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div className="relative bg-white rounded-3xl p-6 border border-[#E2E8F0] shadow-xs overflow-hidden group hover:border-[#CBD5E1] transition-all">
             <div className="absolute -right-6 -top-6 w-28 h-28 bg-[#004AC6]/5 rounded-full group-hover:scale-150 transition-transform duration-700 ease-out pointer-events-none" />
             <div className="flex justify-between items-start mb-3 relative z-10">
@@ -1558,6 +1881,37 @@ export default function ArchivesPage() {
               </span>
             </div>
           </div>
+
+          <div className="relative bg-white rounded-3xl p-6 border border-[#E2E8F0] shadow-xs overflow-hidden group hover:border-[#CBD5E1] transition-all">
+            <div className="absolute -right-6 -top-6 w-28 h-28 bg-amber-500/5 rounded-full group-hover:scale-150 transition-transform duration-700 ease-out pointer-events-none" />
+            <div className="flex justify-between items-start mb-3 relative z-10">
+              <span className="text-xs font-bold text-[#505F76] uppercase tracking-wider">
+                Total RDANA Files Archived
+              </span>
+              <div className="w-10 h-10 rounded-2xl bg-amber-500/10 text-amber-700 flex items-center justify-center border border-amber-500/15">
+                <ClipboardList className="w-5 h-5" />
+              </div>
+            </div>
+            <div className="flex items-end gap-4 relative z-10">
+              {isLoading ? (
+                <Skeleton className="h-10 w-24 rounded-xl" />
+              ) : (
+                <span className="text-4xl sm:text-5xl font-extrabold text-[#1E293B] tracking-tight leading-none">
+                  {rdanaFiles.length.toLocaleString()}
+                </span>
+              )}
+              <div className="flex items-center gap-1 bg-amber-50 text-amber-700 border border-amber-200 px-3 py-1 rounded-full text-xs font-bold mb-1">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Immutable Snapshots
+              </div>
+            </div>
+            <div className="mt-3 flex items-center gap-3 text-xs text-[#757680] font-medium relative z-10">
+              <span className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-amber-500" />
+                EOC Rapid Damage &amp; Needs Assessment Archives
+              </span>
+            </div>
+          </div>
         </div>
 
         {/* OVERALL FILE STORAGE & REPOSITORY PROGRESS */}
@@ -1572,8 +1926,8 @@ export default function ArchivesPage() {
                   Overall Archive Storage Capacity
                 </h3>
                 <p className="text-xs text-[#757680] mt-0.5">
-                  Total storage consumed across all certified shift logs and roll
-                  call session documents
+                  Total storage consumed across all certified shift logs, roll
+                  call sessions, and RDANA archive documents
                 </p>
               </div>
             </div>
@@ -1645,6 +1999,15 @@ export default function ArchivesPage() {
                   ({rollCallFiles.length}{' '}
                   {rollCallFiles.length === 1 ? 'file' : 'files'})
                 </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-amber-500" />
+                  RDANA:{' '}
+                  <strong className="text-[#1E293B] font-mono">
+                    {formattedRdanaStorage}
+                  </strong>{' '}
+                  ({rdanaFiles.length}{' '}
+                  {rdanaFiles.length === 1 ? 'file' : 'files'})
+                </span>
               </div>
               <span className="text-[#757680] text-[11px] font-medium">
                 {formattedFreeStorage} Available Quota
@@ -1705,51 +2068,115 @@ export default function ArchivesPage() {
           </div>
 
           <div className="p-5 sm:p-6 border-b border-[#E2E8F0] flex flex-col md:flex-row justify-between items-stretch md:items-center gap-4 bg-white">
-            {/* Segmented Tabs */}
-            <div className="flex bg-[#F1F5F9] p-1.5 rounded-full self-start border border-[#E2E8F0]/70">
-              <button
-                type="button"
-                onClick={() => handleTabChange('log')}
-                className={`px-5 py-2 rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center gap-2 ${
-                  activeTab === 'log'
-                    ? 'bg-white text-[#004AC6] shadow-xs'
-                    : 'text-[#505F76] hover:text-[#1E293B]'
-                }`}
-              >
-                <FileText className="w-4 h-4" />
-                <span>Logged Files</span>
-                <span
-                  className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                    activeTab === 'log'
-                      ? 'bg-[#004AC6]/10 text-[#004AC6]'
-                      : 'bg-slate-200 text-[#505F76]'
-                  }`}
-                >
-                  {activeSource === 'supabase' ? logFiles.length : b2LogFiles.length}
-                </span>
-              </button>
+            {/* File Category Filter Dropdown */}
+            <div className="relative self-start" ref={categoryDropdownRef}>
+              {(() => {
+                const categoryOptions: Array<{
+                  value: ArchiveCategory;
+                  label: string;
+                  icon: typeof FileText;
+                  iconBoxClass: string;
+                }> = [
+                  {
+                    value: 'log',
+                    label: 'Logged Files',
+                    icon: FileText,
+                    iconBoxClass:
+                      'bg-blue-50 text-[#004AC6] border-blue-200/70',
+                  },
+                  {
+                    value: 'roll-call',
+                    label: 'Roll Call Files',
+                    icon: Radio,
+                    iconBoxClass: 'bg-sky-50 text-sky-700 border-sky-200/70',
+                  },
+                  {
+                    value: 'rdana',
+                    label: 'RDANA Files',
+                    icon: ClipboardList,
+                    iconBoxClass:
+                      'bg-amber-50 text-amber-700 border-amber-200/70',
+                  },
+                ];
 
-              <button
-                type="button"
-                onClick={() => handleTabChange('roll-call')}
-                className={`px-5 py-2 rounded-full text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center gap-2 ${
-                  activeTab === 'roll-call'
-                    ? 'bg-white text-[#004AC6] shadow-xs'
-                    : 'text-[#505F76] hover:text-[#1E293B]'
-                }`}
-              >
-                <Radio className="w-4 h-4" />
-                <span>Roll Call Files</span>
-                <span
-                  className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                    activeTab === 'roll-call'
-                      ? 'bg-[#004AC6]/10 text-[#004AC6]'
-                      : 'bg-slate-200 text-[#505F76]'
-                  }`}
-                >
-                  {activeSource === 'supabase' ? rollCallFiles.length : b2RollCallFiles.length}
-                </span>
-              </button>
+                const selectedOption =
+                  categoryOptions.find((opt) => opt.value === activeTab) ??
+                  categoryOptions[0];
+                const ActiveIcon = selectedOption.icon;
+
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setIsCategoryDropdownOpen((prev) => !prev)}
+                      aria-haspopup="listbox"
+                      aria-expanded={isCategoryDropdownOpen}
+                      className="h-10 px-4 rounded-full bg-[#F8FAFC] hover:bg-white border border-[#E2E8F0] hover:border-[#CBD5E1] text-xs sm:text-sm font-bold text-[#1E293B] shadow-2xs transition-all cursor-pointer inline-flex items-center gap-2.5 select-none"
+                    >
+                      <ActiveIcon
+                        className={`w-4 h-4 shrink-0 ${
+                          activeTab === 'log'
+                            ? 'text-[#004AC6]'
+                            : activeTab === 'rdana'
+                            ? 'text-amber-600'
+                            : 'text-sky-600'
+                        }`}
+                      />
+                      <span>{selectedOption.label}</span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#94A3B8] transition-transform duration-150 ${
+                          isCategoryDropdownOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    <AnimatePresence>
+                      {isCategoryDropdownOpen && (
+                        <motion.div
+                          initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                          transition={{ duration: 0.14 }}
+                          role="listbox"
+                          aria-label="Filter archive file type"
+                          className="absolute left-0 mt-2 w-60 bg-white border border-[#E2E8F0] rounded-2xl shadow-xl p-1.5 z-40 space-y-1"
+                        >
+                          {categoryOptions.map((option) => {
+                            const OptionIcon = option.icon;
+                            const isSelected = activeTab === option.value;
+                            return (
+                              <button
+                                key={option.value}
+                                type="button"
+                                role="option"
+                                aria-selected={isSelected}
+                                onClick={() => handleTabChange(option.value)}
+                                className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer text-left ${
+                                  isSelected
+                                    ? 'bg-[#F1F5F9] text-[#004AC6]'
+                                    : 'text-[#1E293B] hover:bg-[#F8FAFC]'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${option.iconBoxClass}`}
+                                  >
+                                    <OptionIcon className="w-3.5 h-3.5" />
+                                  </span>
+                                  <span className="truncate">{option.label}</span>
+                                </div>
+                                {isSelected && (
+                                  <Check className="w-3.5 h-3.5 text-[#004AC6] shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </>
+                );
+              })()}
             </div>
 
             {/* Search & Date Filter */}
@@ -1862,7 +2289,9 @@ export default function ArchivesPage() {
                   <th className="py-4 px-6">Name of File</th>
                   <th className="py-4 px-6">
                     {activeSource === 'supabase'
-                      ? 'Lead Duty Officer · Shift'
+                      ? activeTab === 'rdana'
+                        ? 'Archived By · Disaster Operation'
+                        : 'Lead Duty Officer · Shift'
                       : 'Cloud Vault · Integrity'}
                   </th>
                   <th className="py-4 px-6">
@@ -1915,6 +2344,8 @@ export default function ArchivesPage() {
                             ? 'No files matched your search or date filter. Try adjusting your query or resetting the date picker.'
                             : activeTab === 'log'
                             ? 'Shift handover records will automatically appear here when an officer logs the end of shift.'
+                            : activeTab === 'rdana'
+                            ? 'RDANA assessment reports will automatically appear here once saved to archive from EOC Management.'
                             : 'Roll call session reports will automatically appear here once an operator finalizes a roll call.'}
                         </p>
                       </td>
@@ -1955,11 +2386,16 @@ export default function ArchivesPage() {
                   paginatedB2Files.map((bf) => {
                     const baseName = bf.fileName.split('/').pop() || bf.fileName;
                     const linked = archiveByFilenameMap.get(baseName.trim().toLowerCase());
-                    const isRc = bf.fileName.toLowerCase().startsWith('rc/');
-                    const uploadedDate = new Date(bf.uploadTimestamp || Date.now());
-                    const dateStr = !isNaN(uploadedDate.getTime())
-                      ? format(uploadedDate, 'MMM dd, yyyy · hh:mm a')
-                      : 'Backed up in B2';
+                    const lowerFileName = bf.fileName.toLowerCase();
+                    const isRc = lowerFileName.startsWith('rc/');
+                    const isRdana = lowerFileName.startsWith('rdana/');
+                    const uploadedDate = bf.uploadTimestamp
+                      ? new Date(bf.uploadTimestamp)
+                      : null;
+                    const dateStr =
+                      uploadedDate && !isNaN(uploadedDate.getTime())
+                        ? format(uploadedDate, 'MMM dd, yyyy · hh:mm a')
+                        : 'Backed up in B2';
 
                     return (
                       <tr
@@ -1975,15 +2411,19 @@ export default function ArchivesPage() {
                           <div className="flex items-center gap-3">
                             <div
                               className={`w-9 h-9 rounded-xl flex items-center justify-center border shadow-2xs shrink-0 ${
-                                !isRc
-                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200/70'
-                                  : 'bg-sky-50 text-sky-700 border-sky-200/70'
+                                isRdana
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200/70'
+                                  : isRc
+                                  ? 'bg-sky-50 text-sky-700 border-sky-200/70'
+                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200/70'
                               }`}
                             >
-                              {!isRc ? (
-                                <FileText className="w-5 h-5" />
-                              ) : (
+                              {isRdana ? (
+                                <ClipboardList className="w-5 h-5" />
+                              ) : isRc ? (
                                 <Radio className="w-5 h-5" />
+                              ) : (
+                                <FileText className="w-5 h-5" />
                               )}
                             </div>
                             <div className="flex flex-col min-w-0">
@@ -2064,7 +2504,11 @@ export default function ArchivesPage() {
               {totalCount > 0 ? (effectivePage - 1) * itemsPerPage + 1 : 0} to{' '}
               {Math.min(effectivePage * itemsPerPage, totalCount)} of{' '}
               {totalCount}{' '}
-              {activeTab === 'log' ? 'logged files' : 'roll call files'}
+              {activeTab === 'log'
+                ? 'logged files'
+                : activeTab === 'rdana'
+                ? 'RDANA files'
+                : 'roll call files'}
             </span>
 
             <div className="flex items-center gap-2">

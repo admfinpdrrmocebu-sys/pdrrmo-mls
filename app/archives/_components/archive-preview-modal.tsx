@@ -4,6 +4,7 @@ import React from 'react';
 import {
   FileText,
   Radio,
+  ClipboardList,
   Download,
   AlertTriangle,
   ShieldCheck,
@@ -134,11 +135,15 @@ export function ArchivePreviewModal({
                   className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 border ${
                     selectedFile.category === 'log'
                       ? 'bg-blue-50 text-[#004AC6] border-blue-200/60'
+                      : selectedFile.category === 'rdana'
+                      ? 'bg-amber-50 text-amber-700 border-amber-200/70'
                       : 'bg-sky-50 text-sky-700 border-sky-200/60'
                   }`}
                 >
                   {selectedFile.category === 'log' ? (
                     <FileText className="w-5 h-5" />
+                  ) : selectedFile.category === 'rdana' ? (
+                    <ClipboardList className="w-5 h-5" />
                   ) : (
                     <Radio className="w-5 h-5" />
                   )}
@@ -160,30 +165,32 @@ export function ArchivePreviewModal({
 
               {/* Right toolbar controls */}
               <div className="flex items-center gap-2 shrink-0">
-                <div className="flex items-center bg-slate-200/80 p-0.5 rounded-full text-xs font-semibold">
-                  <button
-                    type="button"
-                    onClick={() => onChangeViewMode('document')}
-                    className={`px-3 py-1 rounded-full transition-all cursor-pointer ${
-                      previewViewMode === 'document'
-                        ? 'bg-white text-[#004AC6] shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Document View
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onChangeViewMode('pdf')}
-                    className={`px-3 py-1 rounded-full transition-all cursor-pointer ${
-                      previewViewMode === 'pdf'
-                        ? 'bg-white text-[#004AC6] shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    PDF Embed
-                  </button>
-                </div>
+                {selectedFile.category !== 'rdana' && (
+                  <div className="flex items-center bg-slate-200/80 p-0.5 rounded-full text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => onChangeViewMode('document')}
+                      className={`px-3 py-1 rounded-full transition-all cursor-pointer ${
+                        previewViewMode === 'document'
+                          ? 'bg-white text-[#004AC6] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Document View
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeViewMode('pdf')}
+                      className={`px-3 py-1 rounded-full transition-all cursor-pointer ${
+                        previewViewMode === 'pdf'
+                          ? 'bg-white text-[#004AC6] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      PDF Embed
+                    </button>
+                  </div>
+                )}
 
                 {previewPdfBlobUrl && (
                   <a
@@ -255,10 +262,12 @@ export function ArchivePreviewModal({
                 </div>
               ) : (
                 <>
-                  {previewViewMode === 'document' &&
+                  {selectedFile.category !== 'rdana' &&
+                  previewViewMode === 'document' &&
                   selectedFile.category === 'roll-call' ? (
                     <RollCallNetCallingDocumentView file={selectedFile} />
-                  ) : previewViewMode === 'document' ? (
+                  ) : selectedFile.category !== 'rdana' &&
+                    previewViewMode === 'document' ? (
                     <OfficialDocumentView
                       file={selectedFile}
                       profileMap={profileMap}
@@ -271,12 +280,21 @@ export function ArchivePreviewModal({
                       ref={printIframeRef}
                       src={`${previewPdfBlobUrl}#view=FitH&toolbar=0&navpanes=0`}
                       className={
+                        selectedFile.category === 'rdana' ||
                         previewViewMode === 'pdf'
                           ? 'w-full h-full rounded-2xl border border-[#CBD5E1] shadow-lg bg-white'
                           : 'sr-only w-0 h-0 border-0 pointer-events-none'
                       }
-                      aria-hidden={previewViewMode !== 'pdf'}
-                      tabIndex={previewViewMode === 'pdf' ? 0 : -1}
+                      aria-hidden={
+                        selectedFile.category !== 'rdana' &&
+                        previewViewMode !== 'pdf'
+                      }
+                      tabIndex={
+                        selectedFile.category === 'rdana' ||
+                        previewViewMode === 'pdf'
+                          ? 0
+                          : -1
+                      }
                       title={selectedFile.filename}
                     />
                   )}

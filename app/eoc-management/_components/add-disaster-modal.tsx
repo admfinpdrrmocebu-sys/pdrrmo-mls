@@ -13,6 +13,7 @@ import {
   Droplets,
   Flame,
   Mountain,
+  Pencil,
   Plus,
   Radio,
   Shield,
@@ -43,6 +44,20 @@ export interface AddDisasterModalProps {
   defaultActivatedBy: string;
   onClose: () => void;
   onSubmit: (record: EocRecord) => void;
+}
+
+export interface DisasterUpdatePayload {
+  codeName: string;
+  type: string;
+  status: EocStatus;
+  alertCode: EocAlertCode;
+}
+
+export interface EditDisasterModalProps {
+  editingRecord: EocRecord | null;
+  isDark: boolean;
+  onClose: () => void;
+  onSubmit: (disasterId: string, updates: DisasterUpdatePayload) => void;
 }
 
 type DropdownKey = 'type' | 'status' | 'alertCode';
@@ -486,34 +501,91 @@ export function AddDisasterModal({
   return (
     <AnimatePresence>
       {isOpen && (
-        <AddDisasterModalContent
+        <DisasterModalContent
+          mode="add"
           isDark={isDark}
           nextDisasterId={nextDisasterId}
           suggestedCodePrefix={suggestedCodePrefix}
           defaultActivatedBy={defaultActivatedBy}
           onClose={onClose}
-          onSubmit={onSubmit}
+          onAdd={onSubmit}
         />
       )}
     </AnimatePresence>
   );
 }
 
-function AddDisasterModalContent({
+export function EditDisasterModal({
+  editingRecord,
   isDark,
-  nextDisasterId,
-  suggestedCodePrefix,
-  defaultActivatedBy,
   onClose,
   onSubmit,
-}: Omit<AddDisasterModalProps, 'isOpen'>) {
-  const [codeName, setCodeName] = useState(`${suggestedCodePrefix} · `);
-  const [selectedType, setSelectedType] = useState<string>(
-    DISASTER_TYPE_OPTIONS[0].value
+}: EditDisasterModalProps) {
+  return (
+    <AnimatePresence>
+      {editingRecord && (
+        <DisasterModalContent
+          key={editingRecord.id}
+          mode="edit"
+          editingRecord={editingRecord}
+          isDark={isDark}
+          onClose={onClose}
+          onEdit={onSubmit}
+        />
+      )}
+    </AnimatePresence>
   );
-  const [customType, setCustomType] = useState('');
-  const [status, setStatus] = useState<EocStatus>('Ongoing');
-  const [alertCode, setAlertCode] = useState<EocAlertCode>('Code Blue');
+}
+
+interface DisasterModalContentProps {
+  mode: 'add' | 'edit';
+  isDark: boolean;
+  editingRecord?: EocRecord;
+  nextDisasterId?: string;
+  suggestedCodePrefix?: string;
+  defaultActivatedBy?: string;
+  onClose: () => void;
+  onAdd?: (record: EocRecord) => void;
+  onEdit?: (disasterId: string, updates: DisasterUpdatePayload) => void;
+}
+
+function DisasterModalContent({
+  mode,
+  isDark,
+  editingRecord,
+  nextDisasterId = '',
+  suggestedCodePrefix = '',
+  defaultActivatedBy = '',
+  onClose,
+  onAdd,
+  onEdit,
+}: DisasterModalContentProps) {
+  const isEdit = mode === 'edit' && Boolean(editingRecord);
+  const initialMatchedType = editingRecord
+    ? DISASTER_TYPE_OPTIONS.find(
+        (opt) => opt.value !== CUSTOM_TYPE_VALUE && opt.value === editingRecord.type
+      )
+    : undefined;
+
+  const [codeName, setCodeName] = useState(
+    editingRecord ? editingRecord.codeName : `${suggestedCodePrefix} · `
+  );
+  const [selectedType, setSelectedType] = useState<string>(
+    editingRecord
+      ? initialMatchedType
+        ? initialMatchedType.value
+        : CUSTOM_TYPE_VALUE
+      : DISASTER_TYPE_OPTIONS[0].value
+  );
+  const [customType, setCustomType] = useState(
+    editingRecord && !initialMatchedType ? editingRecord.type : ''
+  );
+  const [status, setStatus] = useState<EocStatus>(
+    editingRecord ? editingRecord.status : 'Ongoing'
+  );
+  const [alertCode, setAlertCode] = useState<EocAlertCode>(
+    editingRecord ? editingRecord.alertCode : 'Code Blue'
+  );
   const [openDropdown, setOpenDropdown] = useState<DropdownKey | null>(null);
   const [errors, setErrors] = useState<FormErrors>({});
 
@@ -541,9 +613,11 @@ function AddDisasterModalContent({
     e.preventDefault();
 
     const trimmedCodeName = codeName.trim();
-    const cleanedSuffix = trimmedCodeName
-      .replace(new RegExp(`^${suggestedCodePrefix}\\s*·?\\s*`, 'i'), '')
-      .trim();
+    const cleanedSuffix = isEdit
+      ? trimmedCodeName
+      : trimmedCodeName
+          .replace(new RegExp(`^${suggestedCodePrefix}\\s*·?\\s*`, 'i'), '')
+          .trim();
 
     const nextErrors: FormErrors = {};
     if (!trimmedCodeName || !cleanedSuffix) {
@@ -558,14 +632,26 @@ function AddDisasterModalContent({
       return;
     }
 
+    if (isEdit && editingRecord && onEdit) {
+      onEdit(editingRecord.id, {
+        codeName: trimmedCodeName,
+        type: resolvedType,
+        status,
+        alertCode,
+      });
+      onClose();
+      return;
+    }
+
     // Activation Information is automatically populated upon creation
     const nowTimestamp = formatEocDateTime(
       getCurrentLocalDateInput(),
       getCurrentLocalTimeInput()
     );
 
-    onSubmit({
+    onAdd?.({
       id: nextDisasterId,
+      disasterCode: nextDisasterId,
       codeName: trimmedCodeName,
       type: resolvedType,
       status,
@@ -590,7 +676,7 @@ function AddDisasterModalContent({
       className="fixed inset-0 z-[9985] flex items-center justify-center p-4 print:hidden"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="addDisasterModalTitle"
+      aria-labelledby="disasterModalTitle"
     >
       {/* Backdrop */}
       <motion.div
@@ -630,21 +716,29 @@ function AddDisasterModalContent({
                   : 'bg-[#dbe1ff] text-[#004ac6]'
               }`}
             >
-              <ShieldAlert className="w-5 h-5" />
+              {isEdit ? (
+                <Pencil className="w-5 h-5" />
+              ) : (
+                <ShieldAlert className="w-5 h-5" />
+              )}
             </div>
             <div className="min-w-0">
               <h2
-                id="addDisasterModalTitle"
+                id="disasterModalTitle"
                 className="text-lg sm:text-xl font-semibold tracking-tight truncate"
               >
-                Add Disaster
+                {isEdit ? 'Edit Disaster' : 'Add Disaster'}
               </h2>
               <p
                 className={`text-xs truncate ${
                   isDark ? 'text-slate-400' : 'text-[#434654]'
                 }`}
               >
-                Register a new provincial EOC disaster activation record
+                {isEdit
+                  ? `Update disaster details for ${
+                      editingRecord?.disasterCode || editingRecord?.id
+                    }`
+                  : 'Register a new provincial EOC disaster activation record'}
               </p>
             </div>
           </div>
@@ -652,7 +746,7 @@ function AddDisasterModalContent({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Add Disaster modal"
+            aria-label={isEdit ? 'Close Edit Disaster modal' : 'Close Add Disaster modal'}
             className={`p-2 rounded-full border transition-colors cursor-pointer shrink-0 ${
               isDark
                 ? 'bg-[#0B1220] border-[#1E293B] text-slate-400 hover:text-white hover:bg-slate-800'
@@ -665,7 +759,7 @@ function AddDisasterModalContent({
 
         {/* Form Body */}
         <form
-          id="add-disaster-form"
+          id="disaster-modal-form"
           onSubmit={handleSubmit}
           className="flex-1 overflow-y-auto p-6 flex flex-col gap-5"
           noValidate
@@ -821,11 +915,20 @@ function AddDisasterModalContent({
           </button>
           <button
             type="submit"
-            form="add-disaster-form"
+            form="disaster-modal-form"
             className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#004ac6] hover:bg-[#003594] text-white text-sm font-medium transition-all duration-200 active:scale-95 shadow-xs cursor-pointer"
           >
-            <Plus className="w-4 h-4" />
-            <span>Add Disaster</span>
+            {isEdit ? (
+              <>
+                <Check className="w-4 h-4" />
+                <span>Save Changes</span>
+              </>
+            ) : (
+              <>
+                <Plus className="w-4 h-4" />
+                <span>Add Disaster</span>
+              </>
+            )}
           </button>
         </div>
       </motion.div>

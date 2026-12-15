@@ -4,16 +4,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import {
-  CheckCircle2,
+  AlertCircle,
   ChevronRight,
   ClipboardCheck,
   Eye,
   GitFork,
+  Loader2,
   MoreVertical,
-  Network,
   Pencil,
   Plus,
-  Radio,
   Search,
   Trash2,
   X,
@@ -21,10 +20,17 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { AppLayoutShell } from '@/components/nav-route';
 import { ViewOnlyNotice } from '@/components/auth';
+import { EocProgressBanner } from '@/components/eoc/eoc-progress-banner';
 import { useAuth } from '@/lib/auth';
 import { useTheme } from '@/lib/theme';
+import { useEoc } from '@/lib/eoc/eoc-context';
 import { useEocIcsStore } from '@/lib/eoc/eoc-ics-store';
-import { AddDisasterModal } from './_components/add-disaster-modal';
+import {
+  AddDisasterModal,
+  EditDisasterModal,
+  type DisasterUpdatePayload,
+} from './_components/add-disaster-modal';
+import { DeleteDisasterModal } from './_components/delete-disaster-modal';
 import {
   generateNextCodePrefix,
   generateNextDisasterId,
@@ -34,14 +40,26 @@ import {
 } from './_components/types';
 
 export default function EocManagementPage() {
-  const { canWrite, isViewOnly, profile } = useAuth();
+  const { canWrite, isViewOnly, profile, user } = useAuth();
   const { isDark } = useTheme();
+  const { activeEoc } = useEoc();
   const canManage = canWrite('EOC Management');
   const viewOnly = isViewOnly('EOC Management');
 
-  // Shared EOC & ICS Store (persisted across /eoc-management and /eoc-management/ics)
-  const { records, addDisaster, deleteDisaster } = useEocIcsStore();
+  // Dynamic Supabase EOC & ICS Store
+  const {
+    records,
+    isLoading,
+    hasLoaded,
+    error: storeError,
+    addDisaster,
+    updateDisaster,
+    deleteDisaster,
+  } = useEocIcsStore();
+  const [actionError, setActionError] = useState<string | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [editingRecord, setEditingRecord] = useState<EocRecord | null>(null);
+  const [deletingRecord, setDeletingRecord] = useState<EocRecord | null>(null);
 
   // Search (250ms debounced)
   const [searchQuery, setSearchQuery] = useState('');
@@ -106,23 +124,10 @@ export default function EocManagementPage() {
         r.type.toLowerCase().includes(debouncedQuery) ||
         r.status.toLowerCase().includes(debouncedQuery) ||
         r.alertCode.toLowerCase().includes(debouncedQuery) ||
+        r.disasterCode.toLowerCase().includes(debouncedQuery) ||
         r.id.toLowerCase().includes(debouncedQuery)
     );
   }, [records, debouncedQuery]);
-
-  const { totalCount, ongoingCount, completedCount } = useMemo(() => {
-    let ongoing = 0;
-    let completed = 0;
-    for (const r of records) {
-      if (r.status === 'Ongoing') ongoing += 1;
-      else completed += 1;
-    }
-    return {
-      totalCount: records.length,
-      ongoingCount: ongoing,
-      completedCount: completed,
-    };
-  }, [records]);
 
   const nextDisasterId = useMemo(() => generateNextDisasterId(records), [records]);
   const suggestedCodePrefix = useMemo(
@@ -130,8 +135,58 @@ export default function EocManagementPage() {
     [records]
   );
 
-  const handleAddDisaster = (newRecord: EocRecord) => {
-    addDisaster(newRecord);
+  const handleAddDisaster = async (newRecord: EocRecord) => {
+    setActionError(null);
+    const res = await addDisaster({
+      disasterCode: newRecord.disasterCode || nextDisasterId,
+      eocActivationId: activeEoc?.id ?? null,
+      codeName: newRecord.codeName,
+      type: newRecord.type,
+      status: newRecord.status,
+      alertCode: newRecord.alertCode,
+      activatedById: user?.id ?? null,
+      activatedByName:
+        profile?.full_name?.trim() ||
+        user?.email?.split('@')[0] ||
+        newRecord.activatedBy ||
+        'Operations Officer',
+    });
+    if (!res.ok && res.error) {
+      setActionError(res.error);
+    }
+  };
+
+  const handleEditDisaster = async (
+    disasterId: string,
+    updates: DisasterUpdatePayload
+  ) => {
+    setActionError(null);
+    const res = await updateDisaster(disasterId, updates, {
+      userId: user?.id ?? null,
+      userName: profile?.full_name ?? user?.email ?? null,
+    });
+    if (!res.ok && res.error) {
+      setActionError(res.error);
+      return;
+    }
+    if (res.data) {
+      const updated = res.data;
+      setSelectedRecord((prev) =>
+        prev && prev.id === disasterId ? updated : prev
+      );
+    }
+  };
+
+  const handleConfirmDelete = async (disasterId: string) => {
+    setActionError(null);
+    const res = await deleteDisaster(disasterId);
+    if (!res.ok && res.error) {
+      setActionError(res.error);
+      return;
+    }
+    if (selectedRecord?.id === disasterId) {
+      setSelectedRecord(null);
+    }
   };
 
   const handleOpenRowMenu = (
@@ -186,149 +241,36 @@ export default function EocManagementPage() {
           />
         )}
 
-        {/* 2. SUMMARY DATA (3 KPI CARDS) */}
-        <section
-          aria-label="EOC Summary"
-          className="grid grid-cols-1 md:grid-cols-3 gap-6"
-        >
-          {/* Card 1: Total EOC */}
-          <div
-            className={`rounded-2xl border p-6 shadow-xs flex items-center justify-between ${
-              isDark
-                ? 'bg-[#0F172A] border-[#1E293B]'
-                : 'bg-white border-[#e2e8f0]'
-            }`}
-          >
-            <div className="flex flex-col gap-1">
-              <span
-                className={`text-xs font-medium ${
-                  isDark ? 'text-slate-400' : 'text-[#434654]'
-                }`}
-              >
-                Total EOC
-              </span>
-              <span
-                className={`text-3xl font-bold tracking-tight ${
-                  isDark ? 'text-white' : 'text-[#191b23]'
-                }`}
-              >
-                {totalCount}
-              </span>
-              <span
-                className={`text-[11px] font-medium ${
-                  isDark ? 'text-slate-400' : 'text-[#434654]'
-                }`}
-              >
-                FY 2026 Provincial Activations
-              </span>
-            </div>
-            <div
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
-                isDark
-                  ? 'bg-[#004AC6]/20 text-sky-300'
-                  : 'bg-[#e7eeff] text-[#003594]'
-              }`}
-            >
-              <Network className="w-6 h-6" />
-            </div>
-          </div>
-
-          {/* Card 2: Ongoing EOC */}
-          <div
-            className={`rounded-2xl border p-6 shadow-xs flex items-center justify-between ${
-              isDark
-                ? 'bg-[#0F172A] border-[#1E293B]'
-                : 'bg-white border-[#e2e8f0]'
-            }`}
-          >
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center gap-2">
-                <span
-                  className={`text-xs font-medium ${
-                    isDark ? 'text-slate-400' : 'text-[#434654]'
-                  }`}
-                >
-                  Ongoing EOC
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
-                    isDark
-                      ? 'bg-[#004AC6]/25 text-sky-300'
-                      : 'bg-[#dbe1ff] text-[#003ea8]'
-                  }`}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#004ac6] dark:bg-sky-400 animate-pulse" />
-                  Active
-                </span>
-              </div>
-              <span
-                className={`text-3xl font-bold tracking-tight ${
-                  isDark ? 'text-sky-400' : 'text-[#003594]'
-                }`}
-              >
-                {ongoingCount}
-              </span>
-              <span
-                className={`text-[11px] font-medium ${
-                  isDark ? 'text-slate-400' : 'text-[#434654]'
-                }`}
-              >
-                Live command centers
-              </span>
-            </div>
-            <div
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
-                isDark
-                  ? 'bg-[#004AC6]/25 text-sky-300'
-                  : 'bg-[#dbe1ff] text-[#004ac6]'
-              }`}
-            >
-              <Radio className="w-6 h-6" />
-            </div>
-          </div>
-
-          {/* Card 3: Completed EOC */}
-          <div
-            className={`rounded-2xl border p-6 shadow-xs flex items-center justify-between ${
-              isDark
-                ? 'bg-[#0F172A] border-[#1E293B]'
-                : 'bg-white border-[#e2e8f0]'
-            }`}
-          >
-            <div className="flex flex-col gap-1">
-              <span
-                className={`text-xs font-medium ${
-                  isDark ? 'text-slate-400' : 'text-[#434654]'
-                }`}
-              >
-                Completed EOC
-              </span>
-              <span
-                className={`text-3xl font-bold tracking-tight ${
-                  isDark ? 'text-white' : 'text-[#191b23]'
-                }`}
-              >
-                {completedCount}
-              </span>
-              <span
-                className={`text-[11px] font-medium ${
-                  isDark ? 'text-slate-400' : 'text-[#434654]'
-                }`}
-              >
-                Demobilized &amp; archived
-              </span>
-            </div>
-            <div
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
-                isDark
-                  ? 'bg-slate-800 text-slate-300'
-                  : 'bg-[#d4e3ff] text-[#39485e]'
-              }`}
-            >
-              <CheckCircle2 className="w-6 h-6" />
-            </div>
-          </div>
+        {/* 2. EMERGENCY OPERATION COMMAND (EOC) STATUS BAR */}
+        <section aria-label="Emergency Operation Command Status">
+          <EocProgressBanner isOnEocManagement />
         </section>
+
+        {(storeError || actionError) && (
+          <div
+            role="alert"
+            className={`rounded-2xl border px-4 py-3 flex items-center justify-between gap-3 text-sm font-medium ${
+              isDark
+                ? 'bg-rose-500/15 border-rose-500/30 text-rose-300'
+                : 'bg-[#ffdad6]/40 border-[#ba1a1a]/30 text-[#93000a]'
+            }`}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span className="truncate">{actionError || storeError}</span>
+            </div>
+            {actionError && (
+              <button
+                type="button"
+                onClick={() => setActionError(null)}
+                aria-label="Dismiss error"
+                className="p-1 rounded-full hover:bg-black/10 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        )}
 
         {/* 3. EOC OPERATIONS TABLE CARD */}
         <section
@@ -434,7 +376,7 @@ export default function EocManagementPage() {
                   isDark ? 'divide-[#1E293B]' : 'divide-[#e2e8f0]'
                 }`}
               >
-                {filteredRecords.length === 0 ? (
+                {isLoading && !hasLoaded ? (
                   <tr>
                     <td
                       colSpan={5}
@@ -442,7 +384,23 @@ export default function EocManagementPage() {
                         isDark ? 'text-slate-400' : 'text-[#434654]'
                       }`}
                     >
-                      No EOC records matched your search.
+                      <div className="inline-flex items-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin text-[#004ac6]" />
+                        <span>Loading EOC disaster records...</span>
+                      </div>
+                    </td>
+                  </tr>
+                ) : filteredRecords.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={5}
+                      className={`py-12 px-6 text-center text-sm ${
+                        isDark ? 'text-slate-400' : 'text-[#434654]'
+                      }`}
+                    >
+                      {records.length === 0
+                        ? 'No disaster records yet. Click "Add Disaster" to register a provincial EOC operation.'
+                        : 'No EOC records matched your search.'}
                     </td>
                   </tr>
                 ) : (
@@ -559,7 +517,11 @@ export default function EocManagementPage() {
                 <button
                   type="button"
                   role="menuitem"
-                  onClick={() => setOpenMenu(null)}
+                  onClick={() => {
+                    const target = openMenu.record;
+                    setOpenMenu(null);
+                    setEditingRecord(target);
+                  }}
                   className={`w-full px-4 py-2 text-left text-sm flex items-center gap-2 transition-colors cursor-pointer ${
                     isDark ? 'hover:bg-slate-800' : 'hover:bg-[#f3f3fd]'
                   }`}
@@ -572,12 +534,9 @@ export default function EocManagementPage() {
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    const targetId = openMenu.record.id;
+                    const target = openMenu.record;
                     setOpenMenu(null);
-                    if (selectedRecord?.id === targetId) {
-                      setSelectedRecord(null);
-                    }
-                    deleteDisaster(targetId);
+                    setDeletingRecord(target);
                   }}
                   className={`w-full px-4 py-2 text-left text-sm flex items-center gap-2 transition-colors cursor-pointer ${
                     isDark
@@ -672,7 +631,7 @@ export default function EocManagementPage() {
                           : 'bg-[#dbe1ff] text-[#003ea8]'
                       }`}
                     >
-                      {selectedRecord.id}
+                      {selectedRecord.disasterCode || selectedRecord.id}
                     </span>
                   </div>
 
@@ -858,8 +817,11 @@ export default function EocManagementPage() {
                       />
                     </Link>
 
-                    <button
-                      type="button"
+                    <Link
+                      href={`/eoc-management/rdana?disasterId=${encodeURIComponent(
+                        selectedRecord.id
+                      )}`}
+                      onClick={() => setSelectedRecord(null)}
                       className={`w-full py-3 flex items-center justify-between text-left rounded-xl px-2 -mx-2 transition-colors group cursor-pointer ${
                         isDark ? 'hover:bg-slate-800/70' : 'hover:bg-[#f3f3fd]'
                       }`}
@@ -891,7 +853,7 @@ export default function EocManagementPage() {
                             : 'text-[#434654] group-hover:text-[#003594]'
                         }`}
                       />
-                    </button>
+                    </Link>
                   </div>
                 </div>
               </div>
@@ -926,9 +888,29 @@ export default function EocManagementPage() {
         isDark={isDark}
         nextDisasterId={nextDisasterId}
         suggestedCodePrefix={suggestedCodePrefix}
-        defaultActivatedBy={profile?.full_name || 'Capt. R. Garcia'}
+        defaultActivatedBy={
+          profile?.full_name?.trim() ||
+          user?.email?.split('@')[0] ||
+          'Operations Officer'
+        }
         onClose={() => setIsAddModalOpen(false)}
         onSubmit={handleAddDisaster}
+      />
+
+      {/* 7. EDIT DISASTER MODAL */}
+      <EditDisasterModal
+        editingRecord={editingRecord}
+        isDark={isDark}
+        onClose={() => setEditingRecord(null)}
+        onSubmit={handleEditDisaster}
+      />
+
+      {/* 8. DELETE DISASTER CONFIRMATION MODAL */}
+      <DeleteDisasterModal
+        record={deletingRecord}
+        isDark={isDark}
+        onClose={() => setDeletingRecord(null)}
+        onConfirm={handleConfirmDelete}
       />
     </AppLayoutShell>
   );

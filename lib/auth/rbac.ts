@@ -101,6 +101,8 @@ export const routeToScreenMap: Record<string, ScreenName> = {
   'contact directory': 'Contact Directory',
   '/eoc-management': 'EOC Management',
   '/eoc-management/ics': 'EOC Management',
+  '/eoc-management/rdana': 'EOC Management',
+  '/eoc-management/rdana/form': 'EOC Management',
   'EOC Management': 'EOC Management',
   'eoc management': 'EOC Management',
 };
