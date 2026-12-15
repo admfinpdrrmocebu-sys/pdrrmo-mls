@@ -78,6 +78,8 @@ export interface IcsChartData {
   };
 }
 
+export type IcsDirectorySource = 'profile' | 'lgu' | 'affiliated';
+
 export interface IcsExistingUserOption {
   id: string;
   fullName: string;
@@ -86,7 +88,10 @@ export interface IcsExistingUserOption {
   email?: string | null;
   positionTitle?: string | null;
   division?: string | null;
+  organization?: string | null;
   avatarUrl?: string | null;
+  source?: IcsDirectorySource;
+  sourceLabel?: string;
 }
 
 export type IcsAddTarget =
@@ -1169,23 +1174,35 @@ export function addCardToIcsChart(
 
       next.responsibleOfficer = assignIfMatch(next.responsibleOfficer);
       next.imt.leader = assignIfMatch(next.imt.leader);
+      next.imt.commandStaff = next.imt.commandStaff.map(assignIfMatch);
       next.imt.sections = next.imt.sections.map((s) => ({
         ...s,
         lead: assignIfMatch(s.lead),
+        members: s.members.map(assignIfMatch),
       }));
       next.eoc.manager = assignIfMatch(next.eoc.manager);
+      next.eoc.sideStaff = next.eoc.sideStaff.map(assignIfMatch);
       next.eoc.coordinators = next.eoc.coordinators.map((c) => ({
         ...c,
         lead: assignIfMatch(c.lead),
+        deputies: c.deputies.map(assignIfMatch),
+        teamMembers: c.teamMembers.map(assignIfMatch),
       }));
       next.eoc.clusters = next.eoc.clusters.map((cl) => ({
         ...cl,
         lead: assignIfMatch(cl.lead),
+        members: cl.members.map(assignIfMatch),
+        subColumns: cl.subColumns?.map((sub) => ({
+          ...sub,
+          members: sub.members.map(assignIfMatch),
+        })),
       }));
       next.rdana.leader = assignIfMatch(next.rdana.leader);
+      next.rdana.sideStaff = next.rdana.sideStaff.map(assignIfMatch);
       next.rdana.sectors = next.rdana.sectors.map((s) => ({
         ...s,
         lead: assignIfMatch(s.lead),
+        members: s.members.map(assignIfMatch),
       }));
       return next;
     }

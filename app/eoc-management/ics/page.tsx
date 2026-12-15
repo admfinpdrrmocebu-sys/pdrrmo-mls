@@ -43,9 +43,28 @@ interface ProfileLookupRow {
   email: string | null;
   mobile_number?: string | null;
   secondary_mobile_number?: string | null;
+  work_position?: string | null;
   position_title: string | null;
   division?: string | null;
   avatar_url: string | null;
+}
+
+interface LguContactLookupRow {
+  id: string;
+  municipality_city: string | null;
+  contact_person: string | null;
+  contact_number: string | null;
+  secondary_contact_number?: string | null;
+  email?: string | null;
+}
+
+interface AffiliatedContactLookupRow {
+  id: string;
+  company_division: string | null;
+  contact_person: string | null;
+  contact_number: string | null;
+  secondary_contact_number?: string | null;
+  email?: string | null;
 }
 
 function IcsWhiteboardScreenContent() {
@@ -130,42 +149,109 @@ function IcsWhiteboardScreenContent() {
     }
   }, [isFullscreen]);
 
-  // Load existing registered MLS users from Supabase `profiles` for name autocomplete
+  // Load Contact Directory entries (Profiles, LGU Contacts, Affiliated Contacts) for autocomplete suggestions
   useEffect(() => {
     let active = true;
 
-    async function fetchUsers() {
+    async function fetchDirectoryContacts() {
       try {
-        const { data, error } = await supabase
-          .from('profiles')
-          .select(
-            'id, full_name, email, mobile_number, secondary_mobile_number, position_title, division, avatar_url'
-          )
-          .eq('is_active', true)
-          .order('full_name', { ascending: true });
+        const [profilesRes, lguRes, affiliatedRes] = await Promise.all([
+          supabase
+            .from('profiles')
+            .select(
+              'id, full_name, email, mobile_number, secondary_mobile_number, work_position, position_title, division, avatar_url'
+            )
+            .eq('is_active', true)
+            .order('full_name', { ascending: true }),
+          supabase
+            .from('lgu_contacts')
+            .select(
+              'id, municipality_city, contact_person, contact_number, secondary_contact_number, email'
+            )
+            .order('contact_person', { ascending: true }),
+          supabase
+            .from('affiliated_contacts')
+            .select(
+              'id, company_division, contact_person, contact_number, secondary_contact_number, email'
+            )
+            .order('contact_person', { ascending: true }),
+        ]);
 
-        if (!active || error || !data) return;
+        if (!active) return;
 
-        const mapped: IcsExistingUserOption[] = (data as ProfileLookupRow[])
-          .filter((row) => Boolean(row.full_name && row.full_name.trim()))
-          .map((row) => ({
-            id: row.id,
-            fullName: (row.full_name ?? '').trim(),
-            primaryMobile: row.mobile_number ?? null,
-            secondaryMobile: row.secondary_mobile_number ?? null,
-            email: row.email,
-            positionTitle: row.position_title,
-            division: row.division ?? null,
-            avatarUrl: row.avatar_url,
-          }));
+        const combined: IcsExistingUserOption[] = [];
 
-        setExistingUsers(mapped);
+        if (!profilesRes.error && Array.isArray(profilesRes.data)) {
+          for (const row of profilesRes.data as ProfileLookupRow[]) {
+            const name = (row.full_name ?? '').trim();
+            if (!name) continue;
+            combined.push({
+              id: row.id,
+              fullName: name,
+              primaryMobile: row.mobile_number ?? null,
+              secondaryMobile: row.secondary_mobile_number ?? null,
+              email: row.email,
+              positionTitle:
+                (row.work_position && row.work_position.trim()) ||
+                row.position_title,
+              division: row.division ?? null,
+              organization: row.division ?? null,
+              avatarUrl: row.avatar_url,
+              source: 'profile',
+              sourceLabel: 'Profile Directory',
+            });
+          }
+        }
+
+        if (!lguRes.error && Array.isArray(lguRes.data)) {
+          for (const row of lguRes.data as LguContactLookupRow[]) {
+            const name = (row.contact_person ?? '').trim();
+            if (!name) continue;
+            const lgu = (row.municipality_city ?? '').trim() || null;
+            combined.push({
+              id: `lgu:${row.id}`,
+              fullName: name,
+              primaryMobile: row.contact_number ?? null,
+              secondaryMobile: row.secondary_contact_number ?? null,
+              email: row.email ?? null,
+              positionTitle: lgu ? `${lgu} DRRM Contact` : 'LGU Contact',
+              division: lgu,
+              organization: lgu,
+              avatarUrl: null,
+              source: 'lgu',
+              sourceLabel: 'LGU Contact',
+            });
+          }
+        }
+
+        if (!affiliatedRes.error && Array.isArray(affiliatedRes.data)) {
+          for (const row of affiliatedRes.data as AffiliatedContactLookupRow[]) {
+            const name = (row.contact_person ?? '').trim();
+            if (!name) continue;
+            const org = (row.company_division ?? '').trim() || null;
+            combined.push({
+              id: `affiliated:${row.id}`,
+              fullName: name,
+              primaryMobile: row.contact_number ?? null,
+              secondaryMobile: row.secondary_contact_number ?? null,
+              email: row.email ?? null,
+              positionTitle: org || 'Affiliated Contact',
+              division: org,
+              organization: org,
+              avatarUrl: null,
+              source: 'affiliated',
+              sourceLabel: 'Affiliated Contact',
+            });
+          }
+        }
+
+        setExistingUsers(combined);
       } catch {
-        // Keep empty user list if offline
+        // Keep empty list if offline
       }
     }
 
-    void fetchUsers();
+    void fetchDirectoryContacts();
     return () => {
       active = false;
     };

@@ -74,6 +74,8 @@ function AddIcsNodeModalContent({
   const [secondaryMobile, setSecondaryMobile] = useState('');
   const [email, setEmail] = useState('');
   const [subUnitLabel, setSubUnitLabel] = useState('SAR Team 4');
+  const [hasTyped, setHasTyped] = useState(false);
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [isSuggestionsOpen, setIsSuggestionsOpen] = useState(false);
   const [nameError, setNameError] = useState<string | undefined>();
   const [mobileError, setMobileError] = useState<string | undefined>();
@@ -90,29 +92,49 @@ function AddIcsNodeModalContent({
 
   const isAddingSubColumn = target.kind === 'eoc-cluster-subcolumns';
 
+  // Debounce contact search input and open suggestions only after the user types
+  useEffect(() => {
+    if (!hasTyped) return;
+    const trimmed = nameInput.trim();
+    if (!trimmed) return;
+
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(trimmed);
+      setIsSuggestionsOpen(true);
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [nameInput, hasTyped]);
+
   const filteredUsers = useMemo(() => {
-    const q = nameInput.trim().toLowerCase();
-    if (!q) return existingUsers.slice(0, 8);
+    const q = debouncedQuery.trim().toLowerCase();
+    if (!q) return [];
     return existingUsers
       .filter(
         (u) =>
           u.fullName.toLowerCase().includes(q) ||
           (u.positionTitle && u.positionTitle.toLowerCase().includes(q)) ||
           (u.division && u.division.toLowerCase().includes(q)) ||
-          (u.email && u.email.toLowerCase().includes(q))
+          (u.organization && u.organization.toLowerCase().includes(q)) ||
+          (u.primaryMobile && u.primaryMobile.toLowerCase().includes(q)) ||
+          (u.email && u.email.toLowerCase().includes(q)) ||
+          (u.sourceLabel && u.sourceLabel.toLowerCase().includes(q))
       )
-      .slice(0, 8);
-  }, [existingUsers, nameInput]);
+      .slice(0, 10);
+  }, [existingUsers, debouncedQuery]);
 
   const exactExistingMatch = useMemo(() => {
-    const q = nameInput.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     if (!q) return null;
     return existingUsers.find((u) => u.fullName.toLowerCase() === q) ?? null;
-  }, [existingUsers, nameInput]);
+  }, [existingUsers, debouncedQuery]);
+
+  const showSuggestions =
+    isSuggestionsOpen && hasTyped && debouncedQuery.trim().length > 0;
 
   // Position portaled user suggestions menu
   useEffect(() => {
-    if (!isSuggestionsOpen || !nameWrapperRef.current) return;
+    if (!showSuggestions || !nameWrapperRef.current) return;
 
     const updatePosition = () => {
       if (!nameWrapperRef.current) return;
@@ -164,13 +186,13 @@ function AddIcsNodeModalContent({
       window.removeEventListener('scroll', handleScrollOrResize, true);
       window.removeEventListener('resize', handleScrollOrResize);
     };
-  }, [isSuggestionsOpen]);
+  }, [showSuggestions]);
 
   // Close suggestions first on Escape, otherwise close modal
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (isSuggestionsOpen) {
+      if (showSuggestions) {
         setIsSuggestionsOpen(false);
       } else {
         onClose();
@@ -178,7 +200,7 @@ function AddIcsNodeModalContent({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isSuggestionsOpen, onClose]);
+  }, [showSuggestions, onClose]);
 
   const handleSelectExistingUser = (user: IcsExistingUserOption) => {
     setSelectedUser(user);
@@ -186,17 +208,24 @@ function AddIcsNodeModalContent({
     if (!roleTitle.trim() && user.positionTitle) {
       setRoleTitle(user.positionTitle);
     }
+    if (!subtitle.trim() && user.organization && user.source !== 'profile') {
+      setSubtitle(user.organization);
+    }
     setPrimaryMobile(user.primaryMobile ?? '');
     setSecondaryMobile(user.secondaryMobile ?? '');
     setEmail(user.email ?? '');
     setNameError(undefined);
     setMobileError(undefined);
+    setHasTyped(false);
+    setDebouncedQuery('');
     setIsSuggestionsOpen(false);
   };
 
   const handleChooseManual = () => {
     setSelectedUser(null);
     setNameError(undefined);
+    setHasTyped(false);
+    setDebouncedQuery('');
     setIsSuggestionsOpen(false);
   };
 
@@ -234,7 +263,10 @@ function AddIcsNodeModalContent({
       subtitle: cleanSub || undefined,
       initials: computeInitials(trimmedName),
       tier: target.defaultTier,
-      userId: matchedUser?.id ?? null,
+      userId:
+        matchedUser && (!matchedUser.source || matchedUser.source === 'profile')
+          ? matchedUser.id
+          : null,
       primaryMobile: trimmedPrimaryMobile,
       secondaryMobile: trimmedSecondaryMobile || null,
       email: trimmedEmail || null,
@@ -385,13 +417,21 @@ function AddIcsNodeModalContent({
                 {selectedUser ? (
                   <span
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                      isDark
+                      selectedUser.source === 'lgu'
+                        ? isDark
+                          ? 'bg-sky-500/20 text-sky-300'
+                          : 'bg-sky-50 text-sky-700 border border-sky-200'
+                        : selectedUser.source === 'affiliated'
+                        ? isDark
+                          ? 'bg-violet-500/20 text-violet-300'
+                          : 'bg-violet-50 text-violet-700 border border-violet-200'
+                        : isDark
                         ? 'bg-emerald-500/20 text-emerald-300'
                         : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                     }`}
                   >
                     <UserCheck className="w-3 h-3" />
-                    Existing User Linked
+                    {selectedUser.sourceLabel || 'Directory'} Linked
                   </span>
                 ) : nameInput.trim() ? (
                   <span
@@ -419,7 +459,6 @@ function AddIcsNodeModalContent({
                   autoComplete="off"
                   autoFocus
                   value={nameInput}
-                  onFocus={() => setIsSuggestionsOpen(true)}
                   onChange={(e) => {
                     const nextVal = e.target.value;
                     setNameInput(nextVal);
@@ -431,9 +470,15 @@ function AddIcsNodeModalContent({
                       setSelectedUser(null);
                     }
                     if (nameError) setNameError(undefined);
-                    setIsSuggestionsOpen(true);
+                    if (!nextVal.trim()) {
+                      setHasTyped(false);
+                      setDebouncedQuery('');
+                      setIsSuggestionsOpen(false);
+                    } else {
+                      setHasTyped(true);
+                    }
                   }}
-                  placeholder="Search existing MLS user or type name manually..."
+                  placeholder="Type name to search Contact Directory or add manually..."
                   className={`${inputBaseClass} pl-10 pr-9 ${
                     nameError ? 'border-rose-500' : ''
                   }`}
@@ -444,7 +489,9 @@ function AddIcsNodeModalContent({
                     onClick={() => {
                       setNameInput('');
                       setSelectedUser(null);
-                      setIsSuggestionsOpen(true);
+                      setHasTyped(false);
+                      setDebouncedQuery('');
+                      setIsSuggestionsOpen(false);
                     }}
                     aria-label="Clear name"
                     className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
@@ -462,7 +509,7 @@ function AddIcsNodeModalContent({
                     isDark ? 'text-slate-400' : 'text-[#434654]'
                   }`}
                 >
-                  Pick a suggested MLS user or keep typing any name for manual entry.
+                  Start typing to see matching Profile, LGU, or Affiliated contacts from Contact Directory, or enter a name manually.
                 </p>
               )}
             </div>
@@ -659,8 +706,8 @@ function AddIcsNodeModalContent({
         </div>
       </motion.div>
 
-      {/* Portaled User Suggestions + Manual Entry Choice Cards */}
-      {isSuggestionsOpen &&
+      {/* Portaled Contact Directory Suggestions + Manual Entry Choice Cards */}
+      {showSuggestions &&
         dropdownCoords &&
         typeof document !== 'undefined' &&
         createPortal(
@@ -689,12 +736,33 @@ function AddIcsNodeModalContent({
                   isDark ? 'text-slate-400' : 'text-[#434654]'
                 }`}
               >
-                Suggested Existing Users
+                Suggested Contacts (Contact Directory)
               </div>
             )}
 
             {filteredUsers.map((user) => {
               const isSelected = selectedUser?.id === user.id;
+              const badgeClasses =
+                user.source === 'lgu'
+                  ? isDark
+                    ? 'bg-sky-500/20 text-sky-300'
+                    : 'bg-sky-50 text-sky-700'
+                  : user.source === 'affiliated'
+                  ? isDark
+                    ? 'bg-violet-500/20 text-violet-300'
+                    : 'bg-violet-50 text-violet-700'
+                  : isDark
+                  ? 'bg-emerald-500/20 text-emerald-300'
+                  : 'bg-emerald-50 text-emerald-700';
+
+              const badgeText =
+                user.sourceLabel ||
+                (user.source === 'lgu'
+                  ? 'LGU Contact'
+                  : user.source === 'affiliated'
+                  ? 'Affiliated Contact'
+                  : 'Profile Directory');
+
               return (
                 <button
                   key={user.id}
@@ -715,7 +783,15 @@ function AddIcsNodeModalContent({
                   <div className="flex items-center gap-3 min-w-0">
                     <div
                       className={`w-9 h-9 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 overflow-hidden ${
-                        isDark
+                        user.source === 'lgu'
+                          ? isDark
+                            ? 'bg-sky-500/20 text-sky-300'
+                            : 'bg-sky-100 text-sky-700'
+                          : user.source === 'affiliated'
+                          ? isDark
+                            ? 'bg-violet-500/20 text-violet-300'
+                            : 'bg-violet-100 text-violet-700'
+                          : isDark
                           ? 'bg-[#004AC6]/30 text-sky-300'
                           : 'bg-[#dbe1ff] text-[#003594]'
                       }`}
@@ -737,13 +813,9 @@ function AddIcsNodeModalContent({
                           {user.fullName}
                         </span>
                         <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                            isDark
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : 'bg-emerald-50 text-emerald-700'
-                          }`}
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${badgeClasses}`}
                         >
-                          MLS User
+                          {badgeText}
                         </span>
                       </div>
                       <p
@@ -752,7 +824,10 @@ function AddIcsNodeModalContent({
                         }`}
                       >
                         {user.positionTitle || 'Operations Personnel'}
-                        {user.division ? ` · ${user.division}` : ''}
+                        {user.division && user.division !== user.positionTitle
+                          ? ` · ${user.division}`
+                          : ''}
+                        {user.primaryMobile ? ` · ${user.primaryMobile}` : ''}
                       </p>
                     </div>
                   </div>
@@ -773,7 +848,7 @@ function AddIcsNodeModalContent({
             })}
 
             {/* Manual Entry Option Card */}
-            {nameInput.trim() && (
+            {debouncedQuery.trim() && (
               <button
                 type="button"
                 role="option"
@@ -802,7 +877,7 @@ function AddIcsNodeModalContent({
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-semibold truncate">
-                        Use manual name: &ldquo;{nameInput.trim()}&rdquo;
+                        Use manual name: &ldquo;{debouncedQuery.trim()}&rdquo;
                       </span>
                       <span
                         className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold ${
@@ -830,16 +905,6 @@ function AddIcsNodeModalContent({
                   </div>
                 )}
               </button>
-            )}
-
-            {filteredUsers.length === 0 && !nameInput.trim() && (
-              <div
-                className={`p-3 text-center text-xs ${
-                  isDark ? 'text-slate-400' : 'text-[#434654]'
-                }`}
-              >
-                Type any personnel name to add manually.
-              </div>
             )}
           </div>,
           document.body

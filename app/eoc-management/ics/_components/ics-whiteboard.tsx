@@ -591,7 +591,13 @@ export function IcsWhiteboard({
 
   // Adaptive stem below IM Team Leader so side Command Staff cards never collide with Section Chiefs
   const imtSideCount = chart.imt.commandStaff.length + (isEditMode ? 1 : 0);
-  const imtLeaderDropPx = Math.max(36, Math.max(1, imtSideCount - 1) * 58 + 20);
+  const imtHasVacantStaff =
+    isEditMode && chart.imt.commandStaff.some((s) => s.isVacant);
+  const imtLeaderDropPx = Math.max(
+    36,
+    Math.max(1, imtSideCount - 1) * (imtHasVacantStaff ? 78 : 58) +
+      (imtHasVacantStaff ? 36 : 20)
+  );
 
   return (
     <IcsHighlightedCardsContext.Provider value={matchedCardIds}>
@@ -1089,6 +1095,18 @@ export function IcsWhiteboard({
                                 isMenuOpen={menuState?.card.id === staff.id}
                                 onOpenMenu={handleOpenCardMenu}
                                 onViewCard={onRequestView}
+                                onAssignVacant={() =>
+                                  onRequestAdd({
+                                    kind: 'assign-slot',
+                                    cardId: staff.id,
+                                    branchPath: `IMT · Command Staff · ${
+                                      staff.roleTitle || 'Staff'
+                                    }`,
+                                    defaultRoleHint:
+                                      staff.roleTitle || 'Command Staff',
+                                    defaultTier: staff.tier,
+                                  })
+                                }
                               />
                             </div>
                           ))}
@@ -1164,6 +1182,18 @@ export function IcsWhiteboard({
                                       isMenuOpen={menuState?.card.id === m.id}
                                       onOpenMenu={handleOpenCardMenu}
                                       onViewCard={onRequestView}
+                                      onAssignVacant={() =>
+                                        onRequestAdd({
+                                          kind: 'assign-slot',
+                                          cardId: m.id,
+                                          branchPath: `IMT · ${
+                                            sec.lead.roleTitle || 'Section'
+                                          }`,
+                                          defaultRoleHint:
+                                            m.roleTitle || 'Section Officer',
+                                          defaultTier: m.tier,
+                                        })
+                                      }
                                     />
                                   </div>
                                 </React.Fragment>
@@ -1263,6 +1293,18 @@ export function IcsWhiteboard({
                               isMenuOpen={menuState?.card.id === staff.id}
                               onOpenMenu={handleOpenCardMenu}
                               onViewCard={onRequestView}
+                              onAssignVacant={() =>
+                                onRequestAdd({
+                                  kind: 'assign-slot',
+                                  cardId: staff.id,
+                                  branchPath: `EOC · Manager Staff · ${
+                                    staff.roleTitle || 'Staff'
+                                  }`,
+                                  defaultRoleHint:
+                                    staff.roleTitle || 'PIO / Staff',
+                                  defaultTier: staff.tier,
+                                })
+                              }
                             />
                           ))}
                           {isEditMode && (
@@ -1337,6 +1379,19 @@ export function IcsWhiteboard({
                                       isMenuOpen={menuState?.card.id === dep.id}
                                       onOpenMenu={handleOpenCardMenu}
                                       onViewCard={onRequestView}
+                                      onAssignVacant={() =>
+                                        onRequestAdd({
+                                          kind: 'assign-slot',
+                                          cardId: dep.id,
+                                          branchPath: `EOC · ${
+                                            coord.lead.roleTitle ||
+                                            'Coordinator'
+                                          }`,
+                                          defaultRoleHint:
+                                            dep.roleTitle || 'Asst Coordinator',
+                                          defaultTier: dep.tier,
+                                        })
+                                      }
                                     />
                                   </div>
                                 </React.Fragment>
@@ -1406,6 +1461,18 @@ export function IcsWhiteboard({
                                           }
                                           onOpenMenu={handleOpenCardMenu}
                                           onViewCard={onRequestView}
+                                          onAssignVacant={() =>
+                                            onRequestAdd({
+                                              kind: 'assign-slot',
+                                              cardId: tm.id,
+                                              branchPath: `EOC · ${
+                                                coord.teamPillLabel || 'Team'
+                                              }`,
+                                              defaultRoleHint:
+                                                tm.roleTitle || '',
+                                              defaultTier: tm.tier,
+                                            })
+                                          }
                                         />
                                       </div>
                                     </React.Fragment>
@@ -1618,6 +1685,19 @@ export function IcsWhiteboard({
                                                             onViewCard={
                                                               onRequestView
                                                             }
+                                                            onAssignVacant={() =>
+                                                              onRequestAdd({
+                                                                kind: 'assign-slot',
+                                                                cardId: m.id,
+                                                                branchPath: `EOC · ${clusterName} · ${sub.label}`,
+                                                                defaultRoleHint:
+                                                                  m.roleTitle ||
+                                                                  sub.defaultRoleHint ||
+                                                                  '',
+                                                                defaultTier:
+                                                                  m.tier,
+                                                              })
+                                                            }
                                                           />
                                                         </div>
                                                       </React.Fragment>
@@ -1677,6 +1757,16 @@ export function IcsWhiteboard({
                                             }
                                             onOpenMenu={handleOpenCardMenu}
                                             onViewCard={onRequestView}
+                                            onAssignVacant={() =>
+                                              onRequestAdd({
+                                                kind: 'assign-slot',
+                                                cardId: m.id,
+                                                branchPath: `EOC · ${clusterName}`,
+                                                defaultRoleHint:
+                                                  m.roleTitle || '',
+                                                defaultTier: m.tier,
+                                              })
+                                            }
                                           />
                                         </div>
                                       </React.Fragment>
@@ -1777,6 +1867,18 @@ export function IcsWhiteboard({
                               isMenuOpen={menuState?.card.id === staff.id}
                               onOpenMenu={handleOpenCardMenu}
                               onViewCard={onRequestView}
+                              onAssignVacant={() =>
+                                onRequestAdd({
+                                  kind: 'assign-slot',
+                                  cardId: staff.id,
+                                  branchPath: `RDANA · ${
+                                    staff.roleTitle || 'Admin / Liaison'
+                                  }`,
+                                  defaultRoleHint:
+                                    staff.roleTitle || 'Admin/Liaison',
+                                  defaultTier: staff.tier,
+                                })
+                              }
                             />
                           ))}
                           {isEditMode && (
@@ -1847,6 +1949,16 @@ export function IcsWhiteboard({
                                         isMenuOpen={menuState?.card.id === m.id}
                                         onOpenMenu={handleOpenCardMenu}
                                         onViewCard={onRequestView}
+                                        onAssignVacant={() =>
+                                          onRequestAdd({
+                                            kind: 'assign-slot',
+                                            cardId: m.id,
+                                            branchPath: `RDANA · ${sectorName}`,
+                                            defaultRoleHint:
+                                              m.roleTitle || 'AGENCY REP',
+                                            defaultTier: m.tier,
+                                          })
+                                        }
                                       />
                                     </div>
                                   </React.Fragment>
